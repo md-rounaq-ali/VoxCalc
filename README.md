@@ -9,11 +9,12 @@
 </p>
 
 <p align="center">
-  <a href="#-live-demo--downloads"><strong>Live Demo</strong></a> &bull;
-  <a href="#-live-demo--downloads"><strong>Download APK</strong></a> &bull;
-  <a href="#-key-features"><strong>Features</strong></a> &bull;
-  <a href="#-architecture"><strong>Architecture</strong></a> &bull;
-  <a href="#-getting-started"><strong>Getting Started</strong></a>
+  <a href="#live-demo--downloads"><strong>Live Demo</strong></a> &bull;
+  <a href="#live-demo--downloads"><strong>Download APK</strong></a> &bull;
+  <a href="#key-features"><strong>Features</strong></a> &bull;
+  <a href="#architecture"><strong>Architecture</strong></a> &bull;
+  <a href="#getting-started"><strong>Getting Started</strong></a> &bull;
+  <a href="https://md-rounaq-ali.netlify.app"><strong>Portfolio</strong></a>
 </p>
 
 <p align="center">
@@ -182,6 +183,23 @@ flutter build apk --release
 # Web release build (GitHub Pages base path)
 flutter build web --release --base-href /VoxCalc/
 ```
+
+---
+
+## Author
+
+Built and maintained by **Md Rounaq Ali**.
+
+<p>
+  <a href="https://md-rounaq-ali.netlify.app">
+    <img src="https://img.shields.io/badge/Portfolio-md--rounaq--ali.netlify.app-38BDF8?style=for-the-badge&logo=netlify&logoColor=white" alt="Portfolio"/>
+  </a>
+  <a href="https://github.com/md-rounaq-ali">
+    <img src="https://img.shields.io/badge/GitHub-md--rounaq--ali-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub"/>
+  </a>
+</p>
+
+Explore more projects, engineering work, and contact details on [md-rounaq-ali.netlify.app](https://md-rounaq-ali.netlify.app).
 
 ---
 
