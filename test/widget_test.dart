@@ -8,21 +8,75 @@ void main() {
       expect(MathParser.evaluate('(2 + 3) * 4'), '20');
       expect(MathParser.evaluate('10 - 5 - 2'), '3');
       expect(MathParser.evaluate('12 / 4'), '3');
+      expect(MathParser.evaluate('12 × 3 − 6 ÷ 2'), '33');
     });
 
-    test('Division by Zero Handling', () {
+    test('Division by Zero and Undefined Handling', () {
       expect(MathParser.evaluate('5 / 0'), 'Error: Division by zero');
+      expect(MathParser.evaluate('sqrt(-1)'), 'Error: Undefined');
     });
 
-    test('Trigonometry and Math Functions', () {
+    test('Trigonometry and Inverse Trig in Radians and Degrees', () {
       expect(MathParser.evaluate('sin(0)'), '0');
       expect(MathParser.evaluate('cos(0)'), '1');
+      expect(MathParser.evaluate('sin(pi)'), '0');
+      expect(MathParser.evaluate('sin(90)', isDegreeMode: true), '1');
+      expect(MathParser.evaluate('cos(60)', isDegreeMode: true), '0.5');
+      expect(MathParser.evaluate('tan(45)', isDegreeMode: true), '1');
+      expect(MathParser.evaluate('sin(30)+cos(60)', isDegreeMode: true), '1');
+      expect(MathParser.evaluate('asin(0.5)', isDegreeMode: true), '30');
+      expect(MathParser.evaluate('acos(0.5)', isDegreeMode: true), '60');
+      expect(MathParser.evaluate('atan(1)', isDegreeMode: true), '45');
+    });
+
+    test('Logarithms, Exponentials, Roots, and Powers', () {
+      expect(MathParser.evaluate('log(100)'), '2');
+      expect(MathParser.evaluate('log(1000)'), '3');
+      expect(MathParser.evaluate('ln(e)'), '1');
+      expect(MathParser.evaluate('exp(0)'), '1');
+      expect(MathParser.evaluate('2e'), '5.4365636569');
+      expect(MathParser.evaluate('e^0'), '1');
+      expect(MathParser.evaluate('10^(3)'), '1000');
+      expect(MathParser.evaluate('sqrt(144)'), '12');
+      expect(MathParser.evaluate('cbrt(27)'), '3');
+      expect(MathParser.evaluate('abs(-42)'), '42');
+      expect(MathParser.evaluate('1/(4)'), '0.25');
+      expect(MathParser.evaluate('2^10'), '1024');
+      expect(MathParser.evaluate('1e5'), '100000');
+      expect(MathParser.evaluate('2.5e-2'), '0.025');
+    });
+
+    test('Percentage and Modulo Handling', () {
+      expect(MathParser.evaluate('50%'), '0.5');
+      expect(MathParser.evaluate('200×10%'), '20');
+      expect(MathParser.evaluate('10 mod 3'), '1');
+      expect(MathParser.evaluate('17%5'), '2');
+    });
+
+    test('Factorial Handling', () {
+      expect(MathParser.evaluate('5!'), '120');
+      expect(MathParser.evaluate('0!'), '1');
     });
 
     test('Implicit Multiplication', () {
       expect(MathParser.evaluate('2(3)'), '6');
       expect(MathParser.evaluate('(2)(3)'), '6');
-      expect(MathParser.evaluate('2pi'), '6.28318531');
+      expect(MathParser.evaluate('2(3)+2(4)'), '14');
+      expect(MathParser.evaluate('2pi'), '6.2831853072');
+      expect(MathParser.evaluate('2sqrt(9)'), '6');
+      expect(MathParser.evaluate('2sin(0)'), '0');
+    });
+
+    test('Auto-Balancing Parentheses and Live Preview', () {
+      expect(MathParser.evaluate('sqrt(16'), '4');
+      expect(MathParser.tryEvaluate('2 +'), isNull);
+      expect(MathParser.tryEvaluate('2 + 5'), '7');
+    });
+
+    test('Number Formatting Safety', () {
+      expect(MathParser.formatNumber(-0.0), '0');
+      expect(MathParser.formatNumber(1e20), contains('e+20'));
+      expect(MathParser.formatNumber(1e-10), contains('e-10'));
     });
 
     test('Invalid Syntax Handling', () {

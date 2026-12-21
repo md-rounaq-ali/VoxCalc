@@ -5,12 +5,13 @@ import 'package:provider/provider.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/text_styles.dart';
 import '../../../calculator/presentation/providers/calc_provider.dart';
+import '../../../calculator/presentation/screens/dashboard_screen.dart';
 import '../../../calculator/presentation/widgets/custom_scaffold.dart';
 import '../../../onboarding/presentation/screens/onboarding_screen.dart';
 
-/// Elite, futuristic splash screen featuring animated scanning laser elements.
+/// Branded splash screen featuring the VoxCalc app icon and smooth entrance animations.
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({Key? key}) : super(key: key);
+  const SplashScreen({super.key});
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -23,17 +24,22 @@ class _SplashScreenState extends State<SplashScreen> {
     _navigateToNext();
   }
 
-  /// Triggers splash timings, shifting view automatically
-  void _navigateToNext() async {
-    await Future.delayed(const Duration(milliseconds: 3200));
+  Future<void> _navigateToNext() async {
+    await Future.delayed(const Duration(milliseconds: 1700));
     if (!mounted) return;
+
+    final provider = Provider.of<CalcProvider>(context, listen: false);
+    final Widget destination = provider.hasSeenOnboarding
+        ? const DashboardScreen()
+        : const OnboardingScreen();
+
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
-        pageBuilder: (context, animation, secondaryAnimation) => const OnboardingScreen(),
+        pageBuilder: (context, animation, secondaryAnimation) => destination,
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           return FadeTransition(opacity: animation, child: child);
         },
-        transitionDuration: const Duration(milliseconds: 800),
+        transitionDuration: const Duration(milliseconds: 500),
       ),
     );
   }
@@ -41,99 +47,129 @@ class _SplashScreenState extends State<SplashScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<CalcProvider>(context, listen: false);
-    final mode = provider.themeMode;
-    final accent = AppTheme.getAccentColor(mode);
+    final themeName = provider.activeTheme;
+    final accent = AppTheme.getAccentColor(themeName);
+    final secondary = AppTheme.getSecondaryAccent(themeName);
 
     return CustomScaffold(
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            // Glowing Futuristic Logo Circle
+            // Branded App Icon with subtle breathing halo
             Stack(
               alignment: Alignment.center,
               children: [
-                // Outer Ripple
                 Container(
-                  width: 140,
-                  height: 140,
+                  width: 146,
+                  height: 146,
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: accent.withOpacity(0.15), width: 2),
+                    borderRadius: BorderRadius.circular(38),
+                    border: Border.all(
+                      color: accent.withValues(alpha: 0.22),
+                      width: 1.5,
+                    ),
                   ),
                 )
                     .animate(onPlay: (controller) => controller.repeat())
-                    .scale(begin: const Offset(1, 1), end: const Offset(1.3, 1.3), duration: 2.seconds)
-                    .fadeOut(duration: 2.seconds),
-
-                // Core Glass Box
+                    .scale(
+                      begin: const Offset(0.95, 0.95),
+                      end: const Offset(1.22, 1.22),
+                      duration: 1800.ms,
+                      curve: Curves.easeOut,
+                    )
+                    .fadeOut(duration: 1800.ms),
                 Container(
-                  width: 100,
-                  height: 100,
+                  width: 112,
+                  height: 112,
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [accent.withOpacity(0.3), Colors.transparent],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(
+                      color: accent.withValues(alpha: 0.35),
+                      width: 1.5,
                     ),
-                    border: Border.all(color: accent.withOpacity(0.4), width: 1.5),
+                    boxShadow: [
+                      BoxShadow(
+                        color: accent.withValues(alpha: 0.25),
+                        blurRadius: 28,
+                        spreadRadius: 2,
+                      ),
+                    ],
                   ),
-                  child: const Icon(
-                    Icons.calculate_rounded,
-                    size: 48,
-                    color: Colors.white,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(26.5),
+                    child: Image.asset(
+                      'assets/icon/app_icon.png',
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        color: AppTheme.getElevatedSurfaceColor(themeName),
+                        child: Icon(Icons.calculate_rounded, size: 52, color: accent),
+                      ),
+                    ),
                   ),
                 )
                     .animate()
-                    .shimmer(duration: 2.seconds, color: accent.withOpacity(0.5))
-                    .shake(hz: 2, duration: 1.seconds),
+                    .scale(
+                      begin: const Offset(0.84, 0.84),
+                      end: const Offset(1.0, 1.0),
+                      duration: 600.ms,
+                      curve: Curves.easeOutBack,
+                    )
+                    .fadeIn(duration: 450.ms),
               ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 28),
 
-            // Animated App Name
+            // Wordmark
             Text(
               "VOXCALC",
-              style: AppTextStyles.displayStyle(mode, fontSize: 32, glow: true),
+              style: AppTextStyles.headerStyle(
+                themeName,
+                fontSize: 30,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 4.5,
+                glow: true,
+              ),
             )
                 .animate()
-                .fadeIn(duration: 600.ms)
-                .slideY(begin: 0.2, end: 0, duration: 600.ms),
-
+                .fadeIn(delay: 200.ms, duration: 500.ms)
+                .slideY(begin: 0.15, end: 0, duration: 500.ms),
             const SizedBox(height: 8),
 
-            // Neon Scanning Subtitle
+            // Tagline
             Text(
-              "THE ULTIMATE SMART MATH SUITE",
-              style: AppTextStyles.bodyStyle(
-                mode,
+              "VOICE • GRAPH • OCR • SOLVER",
+              style: AppTextStyles.labelStyle(
+                themeName,
                 fontSize: 10,
-                fontWeight: FontWeight.w600,
-                customColor: accent.withOpacity(0.8),
+                letterSpacing: 2.2,
+                customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.65),
               ),
-            )
-                .animate()
-                .fadeIn(delay: 400.ms, duration: 600.ms),
+            ).animate().fadeIn(delay: 350.ms, duration: 500.ms),
+            const SizedBox(height: 44),
 
-            const SizedBox(height: 48),
-
-            // Continuous Scanning Laser Bar
-            Container(
-              width: 160,
-              height: 2.5,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(2),
-                gradient: LinearGradient(
-                  colors: [Colors.transparent, accent, Colors.transparent],
+            // Sleek Gradient Progress Shimmer Bar
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: Container(
+                width: 140,
+                height: 3,
+                color: AppTheme.getDividerColor(themeName),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    width: 64,
+                    height: 3,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      gradient: LinearGradient(colors: [accent, secondary]),
+                    ),
+                  )
+                      .animate(onPlay: (c) => c.repeat(reverse: true))
+                      .slideX(begin: 0, end: 1.2, duration: 1000.ms, curve: Curves.easeInOut),
                 ),
-                boxShadow: [
-                  BoxShadow(color: accent.withOpacity(0.6), blurRadius: 6, spreadRadius: 1),
-                ],
               ),
-            )
-                .animate(onPlay: (controller) => controller.repeat(reverse: true))
-                .slideX(begin: -0.4, end: 0.4, duration: 1500.ms, curve: Curves.easeInOut),
+            ).animate().fadeIn(delay: 400.ms),
           ],
         ),
       ),

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import 'core/services/service_locator.dart';
@@ -9,10 +8,12 @@ import 'features/calculator/presentation/providers/calc_provider.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
 
 void main() async {
-  // 1. Guarantee native widget platform bindings are fully established
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 2. Enable screen orientations support (Portrait & Landscape)
+  // Enable edge-to-edge system chrome for modern immersive UI
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+
+  // Support Portrait & Landscape orientations
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
@@ -20,16 +21,15 @@ void main() async {
     DeviceOrientation.landscapeRight,
   ]);
 
-  // 3. Initialize GetIt Dependency Injections (Hive local persistency, TTS synthesis, Export services)
+  // Initialize GetIt singletons (Hive storage, TTS, Export services)
   await setupServiceLocator();
 
-  // 4. Run standard application thread
   runApp(const VoxCalcApp());
 }
 
-/// Core application widget bootstrapping state managers and dynamic theme engines.
+/// Root application widget bootstrapping state management and dynamic themes.
 class VoxCalcApp extends StatelessWidget {
-  const VoxCalcApp({Key? key}) : super(key: key);
+  const VoxCalcApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -38,18 +38,19 @@ class VoxCalcApp extends StatelessWidget {
       child: Consumer<CalcProvider>(
         builder: (context, provider, _) {
           final activeThemeName = provider.activeTheme;
-          
-          return MaterialApp(
-            title: 'VoxCalc',
-            debugShowCheckedModeBanner: false,
-            
-            // Dynamic premium visual theme engine configs
-            theme: AppTheme.getThemeData(activeThemeName),
-            darkTheme: AppTheme.getThemeData(activeThemeName),
-            themeMode: activeThemeName == "light_aurora" ? ThemeMode.light : ThemeMode.dark,
-            
-            // Set starting point to glowing SplashScreen route
-            home: const SplashScreen(),
+
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: AppTheme.getSystemOverlayStyle(activeThemeName),
+            child: MaterialApp(
+              title: 'VoxCalc',
+              debugShowCheckedModeBanner: false,
+              theme: AppTheme.getThemeData(activeThemeName),
+              darkTheme: AppTheme.getThemeData(activeThemeName),
+              themeMode: activeThemeName == "light_aurora"
+                  ? ThemeMode.light
+                  : ThemeMode.dark,
+              home: const SplashScreen(),
+            ),
           );
         },
       ),

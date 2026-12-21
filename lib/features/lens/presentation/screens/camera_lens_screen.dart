@@ -1,7 +1,8 @@
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:provider/provider.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/text_styles.dart';
@@ -9,10 +10,9 @@ import '../../../../core/utils/haptic_helper.dart';
 import '../../../calculator/presentation/providers/calc_provider.dart';
 import '../../../calculator/presentation/widgets/custom_scaffold.dart';
 
-/// Elite Photomath-style camera scanner lens screen.
-/// Uses 100% Free on-device Google ML Kit text recognition safely.
+/// On-device Photomath-style OCR camera scanner powered by Google ML Kit Text Recognition.
 class CameraLensScreen extends StatefulWidget {
-  const CameraLensScreen({Key? key}) : super(key: key);
+  const CameraLensScreen({super.key});
 
   @override
   State<CameraLensScreen> createState() => _CameraLensScreenState();
@@ -22,7 +22,9 @@ class _CameraLensScreenState extends State<CameraLensScreen> {
   CameraController? _cameraController;
   List<CameraDescription> _cameras = [];
   bool _isCameraReady = false;
+  bool _cameraUnavailable = false;
   bool _isScanning = false;
+  bool _torchOn = false;
   String _scanResult = "";
 
   @override
@@ -31,26 +33,32 @@ class _CameraLensScreenState extends State<CameraLensScreen> {
     _initializeCamera();
   }
 
-  /// Safe camera hardware initializer. Prevents crashes if running on camera-less simulators.
-  void _initializeCamera() async {
+  Future<void> _initializeCamera() async {
     try {
       _cameras = await availableCameras();
-      if (_cameras.isNotEmpty) {
-        _cameraController = CameraController(
-          _cameras.first,
-          ResolutionPreset.medium,
-          enableAudio: false,
-        );
-
-        await _cameraController!.initialize();
-        if (mounted) {
-          setState(() {
-            _isCameraReady = true;
-          });
-        }
+      if (!mounted) return;
+      if (_cameras.isEmpty) {
+        setState(() => _cameraUnavailable = true);
+        return;
       }
+
+      final controller = CameraController(
+        _cameras.first,
+        ResolutionPreset.high,
+        enableAudio: false,
+      );
+      _cameraController = controller;
+      await controller.initialize();
+
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      setState(() => _isCameraReady = true);
     } catch (_) {
-      // Catch exceptions silently if simulator has no camera
+      if (mounted) {
+        setState(() => _cameraUnavailable = true);
+      }
     }
   }
 
@@ -60,147 +68,179 @@ class _CameraLensScreenState extends State<CameraLensScreen> {
     super.dispose();
   }
 
-  /// Triggers ML Kit OCR parser scan
-  void _captureAndSolve(CalcProvider provider) async {
+  Future<void> _toggleTorch() async {
+    final ctrl = _cameraController;
+    if (ctrl == null || !_isCameraReady) return;
+    HapticHelper.triggerLightImpact();
+    try {
+      final next = !_torchOn;
+      await ctrl.setFlashMode(next ? FlashMode.torch : FlashMode.off);
+      if (mounted) setState(() => _torchOn = next);
+    } catch (_) {}
+  }
+
+  /// Extracts a clean math expression from raw OCR text without corrupting function names.
+  String _extractMathExpression(String rawText) {
+    String normalized = rawText
+        .replaceAll('×', '*')
+        .replaceAll('÷', '/')
+        .replaceAll('−', '-')
+        .replaceAll('–', '-')
+        .replaceAll('π', 'pi')
+        .replaceAll('[', '(')
+        .replaceAll(']', ')')
+        .replaceAll('{', '(')
+        .replaceAll('}', ')')
+        .replaceAll('=', '')
+        .trim();
+
+    // Replace letter 'x'/'X' with '*' only when used as a multiplication operator between numbers/parens
+    normalized = normalized.replaceAllMapped(
+      RegExp(r'(?<=[\d)\s])[xX](?=[\d(\s])'),
+      (_) => '*',
+    );
+
+    // Tokenize using proper alternation (NOT a character class!)
+    final tokenRegex = RegExp(
+      r'(?:sin|cos|tan|log|ln|sqrt|pi|mod|[0-9+\-*/().^%!e]+)',
+      caseSensitive: false,
+    );
+    final tokens = tokenRegex.allMatches(normalized).map((m) => m.group(0)!).toList();
+    return tokens.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  Future<void> _captureAndSolve(CalcProvider provider) async {
+    if (_isScanning) return;
     HapticHelper.triggerMediumImpact();
-    
+    final themeName = provider.activeTheme;
+    final accent = AppTheme.getAccentColor(themeName);
+
     if (_cameraController == null || !_isCameraReady) {
-      // Graceful fallback for devices without camera/simulators
-      final String decodedMath = "5 + 5";
-      provider.injectFormula(decodedMath);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppTheme.getAccentColor(provider.themeMode),
-          content: Text(
-            "Simulator Sandbox Decoded: $decodedMath -> Solved!",
-            style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+      const String sampleMath = "24 + 18 × 2";
+      provider.clearWorkspace();
+      provider.injectFormula(sampleMath);
+      provider.evaluate(inputMethod: 'scanner');
+      provider.setTab(0);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.getElevatedSurfaceColor(themeName),
+            content: Text(
+              "Demo Scan: $sampleMath = ${provider.result}",
+              style: AppTextStyles.bodyStyle(
+                themeName,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                customColor: accent,
+              ),
+            ),
           ),
-        ),
-      );
+        );
       Navigator.pop(context);
       return;
     }
 
     setState(() {
       _isScanning = true;
-      _scanResult = "Capturing image feed...";
+      _scanResult = "Capturing image...";
     });
 
     try {
-      // 1. Take a picture using the CameraController
       final XFile photo = await _cameraController!.takePicture();
-      
-      setState(() {
-        _scanResult = "Analyzing image structure...";
-      });
+      if (!mounted) return;
 
-      // 2. Load into ML Kit Text Recognizer
+      setState(() => _scanResult = "Analyzing equation with ML Kit...");
+
       final inputImage = InputImage.fromFilePath(photo.path);
       final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
-      
       final RecognizedText recognizedText = await textRecognizer.processImage(inputImage);
       await textRecognizer.close();
+      if (!mounted) return;
 
-      // 3. Parse recognized text blocks for mathematical symbols
-      String rawText = "";
-      for (TextBlock block in recognizedText.blocks) {
-        for (TextLine line in block.lines) {
-          rawText += " " + line.text;
+      final StringBuffer rawBuffer = StringBuffer();
+      for (final TextBlock block in recognizedText.blocks) {
+        for (final TextLine line in block.lines) {
+          rawBuffer.write("${line.text} ");
         }
       }
 
-      // Format & clean common misclassifications
-      // e.g. "5 + 5" is cleaned, "x" or "X" or "×" to "*", "÷" to "/"
-      String decodedMath = rawText
-          .replaceAll('x', '*')
-          .replaceAll('X', '*')
-          .replaceAll('×', '*')
-          .replaceAll('÷', '/')
-          .replaceAll('[', '(')
-          .replaceAll(']', ')')
-          .replaceAll('{', '(')
-          .replaceAll('}', ')')
-          .replaceAll('=', '')
-          .trim();
-
-      // Filter out any letters/noise that are NOT part of scientific functions
-      // We allow: digits, operators (+, -, *, /, ^, %, !, .), parentheses, sin, cos, tan, log, ln, sqrt, pi, e, mod
-      final mathRegex = RegExp(r'[0-9+\-*/().\s^%!|sin|cos|tan|log|ln|sqrt|pi|e|mod]+', caseSensitive: false);
-      final matches = mathRegex.allMatches(decodedMath);
-      String cleanedMath = matches.map((m) => m.group(0)).join("").replaceAll(RegExp(r'\s+'), ' ').trim();
+      final String cleanedMath = _extractMathExpression(rawBuffer.toString());
 
       if (cleanedMath.isEmpty || !RegExp(r'\d').hasMatch(cleanedMath)) {
-        // Try fallback raw parsing or let the user know
-        if (decodedMath.isNotEmpty && RegExp(r'\d').hasMatch(decodedMath)) {
-          cleanedMath = decodedMath;
-        } else {
-          setState(() {
-            _isScanning = false;
-            _scanResult = "No clean formula detected. Please retry!";
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
+        setState(() {
+          _isScanning = false;
+          _scanResult = "No clear math formula found. Center and retry.";
+        });
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
             SnackBar(
-              backgroundColor: Colors.redAccent,
+              backgroundColor: AppTheme.getDangerColor(themeName),
               content: const Text(
-                "Error: No clear mathematical formula found. Please center and retry!",
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                "No clear mathematical formula detected. Try better lighting.",
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
               ),
             ),
           );
-          return;
-        }
+        return;
       }
 
-      setState(() {
-        _isScanning = false;
-        _scanResult = "Found Formula: $cleanedMath";
-      });
-
-      // Inject and auto-evaluate the decoded equation in the calculator
       provider.clearWorkspace();
       provider.injectFormula(cleanedMath);
-      provider.evaluate(inputMethod: 'lens');
+      provider.evaluate(inputMethod: 'scanner');
+      provider.setTab(0);
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppTheme.getAccentColor(provider.themeMode),
-          content: Text(
-            "Math Decoded: $cleanedMath -> Solved!",
-            style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.getElevatedSurfaceColor(themeName),
+            content: Text(
+              "Scanned: $cleanedMath = ${provider.result}",
+              style: AppTextStyles.bodyStyle(
+                themeName,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                customColor: accent,
+              ),
+            ),
           ),
-        ),
-      );
+        );
 
       Navigator.pop(context);
-
-    } catch (e) {
-      debugPrint("OCR Parsing Error: $e");
+    } catch (_) {
+      if (!mounted) return;
       setState(() {
         _isScanning = false;
-        _scanResult = "Error scanning image. Please retry.";
+        _scanResult = "Error scanning image. Check camera permission.";
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Colors.redAccent,
-          content: Text(
-            "Scan Error: Check camera permissions and try again.",
-            style: TextStyle(color: Colors.white),
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.getDangerColor(themeName),
+            content: const Text(
+              "Scan failed. Please check camera permissions and try again.",
+              style: TextStyle(color: Colors.white),
+            ),
           ),
-        ),
-      );
+        );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<CalcProvider>(context);
-    final mode = provider.themeMode;
-    final accent = AppTheme.getAccentColor(mode);
+    final themeName = provider.activeTheme;
+    final accent = AppTheme.getAccentColor(themeName);
+    final secondary = AppTheme.getSecondaryAccent(themeName);
 
     return CustomScaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
+        scrolledUnderElevation: 0,
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_new_rounded, color: accent),
           onPressed: () {
@@ -209,121 +249,254 @@ class _CameraLensScreenState extends State<CameraLensScreen> {
           },
         ),
         title: Text(
-          "VOXCALC SMART LENS",
-          style: AppTextStyles.headerStyle(mode, fontSize: 16, glow: true),
+          "SMART OCR LENS",
+          style: AppTextStyles.headerStyle(
+            themeName,
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.5,
+          ),
         ),
+        actions: [
+          if (_isCameraReady)
+            IconButton(
+              icon: Icon(
+                _torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
+                color: _torchOn ? accent : AppTheme.getSubtleTextColor(themeName),
+              ),
+              tooltip: "Toggle Flash",
+              onPressed: _toggleTorch,
+            ),
+        ],
       ),
       body: Padding(
-        padding: const EdgeInsets.all(20.0),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
         child: Column(
           children: [
-            // Viewing bracket descriptor
             Text(
-              "Center printed or handwritten equations in the frame",
+              "Align a printed or neatly written equation inside the frame",
               style: AppTextStyles.bodyStyle(
-                mode,
-                fontSize: 12,
-                customColor: AppTheme.getTextColor(mode).withOpacity(0.6),
+                themeName,
+                fontSize: 12.5,
+                customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.7),
               ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
 
-            // Main camera stream box (or fallback simulator layout)
+            // Viewfinder
             Expanded(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(26),
                 child: Container(
                   width: double.infinity,
                   decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.8),
-                    border: Border.fromBorderSide(AppTheme.getBorderSide(mode)),
+                    color: const Color(0xFF060913),
+                    border: Border.fromBorderSide(AppTheme.getBorderSide(themeName)),
                   ),
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      // Camera Feed Viewport (or simulator placeholder)
-                      _isCameraReady && _cameraController != null
-                          ? CameraPreview(_cameraController!)
-                          : Center(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.camera_alt_outlined, size: 64, color: accent.withOpacity(0.4)),
-                                  const SizedBox(height: 16),
-                                  Text(
-                                    "Initializing Camera Stream...",
-                                    style: AppTextStyles.bodyStyle(mode, fontSize: 13, customColor: Colors.white54),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    "(On emulator? Tap Scan button to capture sample)",
-                                    style: AppTextStyles.bodyStyle(mode, fontSize: 10, customColor: Colors.white30),
-                                  ),
-                                ],
-                              ),
+                      if (_isCameraReady && _cameraController != null)
+                        Positioned.fill(
+                          child: FittedBox(
+                            fit: BoxFit.cover,
+                            child: SizedBox(
+                              width: _cameraController!.value.previewSize?.height ?? 1,
+                              height: _cameraController!.value.previewSize?.width ?? 1,
+                              child: CameraPreview(_cameraController!),
                             ),
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                _cameraUnavailable
+                                    ? Icons.videocam_off_outlined
+                                    : Icons.camera_alt_outlined,
+                                size: 54,
+                                color: accent.withValues(alpha: 0.45),
+                              ),
+                              const SizedBox(height: 14),
+                              Text(
+                                _cameraUnavailable
+                                    ? "Camera Unavailable"
+                                    : "Initializing Camera...",
+                                style: AppTextStyles.headerStyle(
+                                  themeName,
+                                  fontSize: 16,
+                                  customColor: Colors.white70,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _cameraUnavailable
+                                    ? "Tap Capture below to test with a sample equation."
+                                    : "Preparing on-device Google ML Kit scanner",
+                                style: AppTextStyles.bodyStyle(
+                                  themeName,
+                                  fontSize: 12,
+                                  customColor: Colors.white54,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
+                        ),
 
-                      // Scanning Frame overlay Brackets (Photomath Style)
-                      Container(
-                        width: 250,
-                        height: 150,
-                        decoration: BoxDecoration(
-                          border: Border.all(color: accent, width: 2),
-                          borderRadius: BorderRadius.circular(16),
-                          color: Colors.transparent,
+                      // Corner Reticle Brackets
+                      SizedBox(
+                        width: 264,
+                        height: 156,
+                        child: CustomPaint(
+                          painter: _ReticlePainter(color: accent),
                         ),
                       ),
 
-                      // Sweeping scan line
+                      // Animated laser line while scanning
                       if (_isScanning)
-                        Container(
-                          width: 250,
-                          height: 2,
-                          color: accent,
+                        SizedBox(
+                          width: 248,
+                          height: 140,
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: Container(
+                              height: 3,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [Colors.transparent, accent, secondary, Colors.transparent],
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: accent.withValues(alpha: 0.8),
+                                    blurRadius: 10,
+                                  ),
+                                ],
+                              ),
+                            )
+                                .animate(onPlay: (c) => c.repeat(reverse: true))
+                                .slideY(begin: 0, end: 42, duration: 900.ms),
+                          ),
                         ),
                     ],
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 18),
 
-            // Scanning Results text log
             if (_scanResult.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(bottom: 16),
+                padding: const EdgeInsets.only(bottom: 14),
                 child: Text(
                   _scanResult,
-                  style: AppTextStyles.bodyStyle(mode, fontSize: 13, fontWeight: FontWeight.bold, customColor: accent),
+                  style: AppTextStyles.bodyStyle(
+                    themeName,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    customColor: accent,
+                  ),
+                  textAlign: TextAlign.center,
                 ),
               ),
 
-            // Capture Trigger Orb Button
+            // Shutter Capture Orb
             GestureDetector(
               onTap: () => _captureAndSolve(provider),
               child: Container(
-                width: 80,
-                height: 80,
+                width: 78,
+                height: 78,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.transparent,
-                  border: Border.all(color: accent, width: 4),
+                  border: Border.all(color: accent, width: 3),
+                  boxShadow: [
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.3),
+                      blurRadius: 18,
+                    ),
+                  ],
                 ),
                 child: Container(
                   margin: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: accent.withOpacity(0.8),
+                    gradient: LinearGradient(
+                      colors: [accent, secondary],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
                   ),
-                  child: const Icon(Icons.camera_rounded, size: 32, color: Colors.black),
+                  child: Icon(
+                    _isScanning ? Icons.hourglass_top_rounded : Icons.camera_rounded,
+                    size: 28,
+                    color: AppTheme.getOnAccentColor(accent),
+                  ),
                 ),
               ),
             ),
-            const SizedBox(height: 16),
           ],
         ),
       ),
     );
   }
+}
+
+class _ReticlePainter extends CustomPainter {
+  final Color color;
+
+  _ReticlePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 3.2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    const double len = 28;
+    final double w = size.width;
+    final double h = size.height;
+
+    // Top-left
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, len)
+        ..lineTo(0, 0)
+        ..lineTo(len, 0),
+      paint,
+    );
+    // Top-right
+    canvas.drawPath(
+      Path()
+        ..moveTo(w - len, 0)
+        ..lineTo(w, 0)
+        ..lineTo(w, len),
+      paint,
+    );
+    // Bottom-left
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, h - len)
+        ..lineTo(0, h)
+        ..lineTo(len, h),
+      paint,
+    );
+    // Bottom-right
+    canvas.drawPath(
+      Path()
+        ..moveTo(w - len, h)
+        ..lineTo(w, h)
+        ..lineTo(w, h - len),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ReticlePainter oldDelegate) =>
+      oldDelegate.color != color;
 }

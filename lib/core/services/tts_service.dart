@@ -1,7 +1,6 @@
 import 'package:flutter_tts/flutter_tts.dart';
 
-/// Elite local Text-to-Speech (TTS) coordinator.
-/// Uses on-device speech synthesizers, making voice announcements completely free.
+/// Local Text-to-Speech (TTS) coordinator using on-device speech synthesis.
 class TtsService {
   final FlutterTts _flutterTts = FlutterTts();
   bool _enabled = true;
@@ -13,8 +12,7 @@ class TtsService {
     _initializeTts();
   }
 
-  /// Initial configs for synthetic voice streams
-  void _initializeTts() async {
+  Future<void> _initializeTts() async {
     try {
       await _flutterTts.setLanguage("en-US");
       await _flutterTts.setVolume(_volume);
@@ -23,37 +21,49 @@ class TtsService {
     } catch (_) {}
   }
 
-  /// Updates TTS voice parameters dynamically from settings panel
-  void updateSettings({
+  /// Updates TTS voice parameters dynamically from settings panel.
+  Future<void> updateSettings({
     required bool enabled,
     required double volume,
     required double rate,
     required double pitch,
-  }) {
+  }) async {
     _enabled = enabled;
-    _volume = volume;
-    _rate = rate;
-    _pitch = pitch;
+    _volume = volume.clamp(0.0, 1.0);
+    _rate = rate.clamp(0.0, 1.0);
+    _pitch = pitch.clamp(0.5, 2.0);
 
-    _flutterTts.setVolume(volume);
-    _flutterTts.setSpeechRate(rate);
-    _flutterTts.setPitch(pitch);
+    try {
+      await _flutterTts.setVolume(_volume);
+      await _flutterTts.setSpeechRate(_rate);
+      await _flutterTts.setPitch(_pitch);
+    } catch (_) {}
   }
 
-  /// Speaks the mathematical answer outcome dynamically in a futuristic style
+  /// Speaks the mathematical answer cleanly.
   Future<void> speakAnswer(String answer) async {
     if (!_enabled) return;
     try {
       await _flutterTts.stop();
-      String utterance = "The result is $answer";
-      if (answer.startsWith("Error")) {
-        utterance = answer;
-      }
+      final cleaned = answer
+          .replaceAll('×', ' times ')
+          .replaceAll('÷', ' divided by ')
+          .replaceAll('−', ' minus ');
+      final String utterance =
+          cleaned.startsWith("Error") ? cleaned : "The result is $cleaned";
       await _flutterTts.speak(utterance);
     } catch (_) {}
   }
 
-  /// Mutes or stops any current active voice announcements
+  /// Plays a quick voice sample when testing TTS parameters in Settings.
+  Future<void> speakPreview() async {
+    try {
+      await _flutterTts.stop();
+      await _flutterTts.speak("VoxCalc voice readout is ready.");
+    } catch (_) {}
+  }
+
+  /// Stops any active voice announcement.
   Future<void> stop() async {
     try {
       await _flutterTts.stop();

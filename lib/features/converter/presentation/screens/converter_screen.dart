@@ -1,43 +1,92 @@
-import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 
+import '../../../../core/services/service_locator.dart';
+import '../../../../core/services/storage_service.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/text_styles.dart';
 import '../../../../core/utils/haptic_helper.dart';
+import '../../../../core/utils/math_parser.dart';
 import '../../../calculator/presentation/providers/calc_provider.dart';
 import '../../../calculator/presentation/widgets/custom_scaffold.dart';
 
-/// Elite physical unit & simulated live currency converter portal.
+/// Multi-category scientific unit converter & offline-cached live currency converter (156 currencies).
 class ConverterScreen extends StatefulWidget {
-  const ConverterScreen({Key? key}) : super(key: key);
+  const ConverterScreen({super.key});
 
   @override
   State<ConverterScreen> createState() => _ConverterScreenState();
 }
 
-class _ConverterScreenState extends State<ConverterScreen> with SingleTickerProviderStateMixin {
+class _ConverterScreenState extends State<ConverterScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  final StorageService _storage = getIt<StorageService>();
 
-  // Length converter parameters
+  // Unit Converter State
   final TextEditingController _unitInput = TextEditingController(text: "1");
-  String _lengthFrom = "m";
-  String _lengthTo = "km";
+  String _unitCategory = "Length";
+  String _unitFrom = "m";
+  String _unitTo = "km";
   String _unitResult = "";
+  String _unitNumericResult = "";
 
-  // Currency parameters
+  // Currency Converter State
   final TextEditingController _currencyInput = TextEditingController(text: "100");
   String _currencyFrom = "USD";
-  String _currencyTo = "EUR";
+  String _currencyTo = "INR";
   String _currencyResult = "";
+  String _currencyRateLine = "";
+  String _currencyNumericResult = "";
 
-  // Live Exchange Rate State Variables
   Map<String, double> _liveRates = {};
+  DateTime? _lastUpdated;
   bool _isLoadingRates = false;
   String _ratesStatus = "Offline Backup Rates";
 
-  static const Map<String, String> currencyNames = {
+  static const Map<String, Map<String, double>> _unitFactors = {
+    'Length': {
+      'mm': 0.001,
+      'cm': 0.01,
+      'm': 1.0,
+      'km': 1000.0,
+      'in': 0.0254,
+      'ft': 0.3048,
+      'yd': 0.9144,
+      'mile': 1609.344,
+    },
+    'Mass': {
+      'mg': 0.000001,
+      'g': 0.001,
+      'kg': 1.0,
+      't': 1000.0,
+      'oz': 0.028349523125,
+      'lb': 0.45359237,
+    },
+    'Data': {
+      'B': 1.0,
+      'KB': 1024.0,
+      'MB': 1048576.0,
+      'GB': 1073741824.0,
+      'TB': 1099511627776.0,
+    },
+    'Time': {
+      's': 1.0,
+      'min': 60.0,
+      'hr': 3600.0,
+      'day': 86400.0,
+      'wk': 604800.0,
+    },
+  };
+
+  static const List<String> _tempUnits = ['°C', '°F', 'K'];
+  static const List<String> _categories = ['Length', 'Mass', 'Temp', 'Data', 'Time'];
+
+  static const Map<String, String> _currencyNames = {
     'AED': 'United Arab Emirates Dirham',
     'AFN': 'Afghanistan Afghani',
     'ALL': 'Albania Lek',
@@ -172,7 +221,7 @@ class _ConverterScreenState extends State<ConverterScreen> with SingleTickerProv
     'TJS': 'Tajikistan Somoni',
     'TMT': 'Turkmenistan Manat',
     'TND': 'Tunisia Dinar',
-    'TOP': 'Tonga Pa\'anga',
+    'TOP': "Tonga Pa'anga",
     'TRY': 'Turkey Lira',
     'TTD': 'Trinidad & Tobago Dollar',
     'TWD': 'Taiwan New Dollar',
@@ -196,10 +245,46 @@ class _ConverterScreenState extends State<ConverterScreen> with SingleTickerProv
     'ZWL': 'Zimbabwe Dollar',
   };
 
+  static const Map<String, double> _fallbackUsdRates = {
+    'AED': 3.67, 'AFN': 70.80, 'ALL': 92.50, 'AMD': 388.00, 'ANG': 1.79,
+    'AOA': 850.00, 'ARS': 890.00, 'AUD': 1.50, 'AWG': 1.79, 'AZN': 1.70,
+    'BAM': 1.80, 'BBD': 2.00, 'BDT': 117.00, 'BGN': 1.80, 'BHD': 0.38,
+    'BIF': 2870.00, 'BMD': 1.00, 'BND': 1.35, 'BOB': 6.91, 'BRL': 5.15,
+    'BSD': 1.00, 'BTN': 83.50, 'BWP': 13.60, 'BYN': 3.27, 'BZD': 2.00,
+    'CAD': 1.36, 'CDF': 2780.00, 'CHF': 0.91, 'CLP': 920.00, 'CNY': 7.24,
+    'COP': 3820.00, 'CRC': 515.00, 'CUP': 24.00, 'CVE': 101.40, 'CZK': 22.80,
+    'DJF': 177.70, 'DKK': 6.86, 'DOP': 58.20, 'DZD': 134.50, 'EGP': 47.10,
+    'ERN': 15.00, 'ETB': 57.30, 'EUR': 0.92, 'FJD': 2.24, 'FKP': 0.79,
+    'GBP': 0.79, 'GEL': 2.72, 'GHS': 14.50, 'GIP': 0.79, 'GMD': 67.80,
+    'GNF': 8600.00, 'GTQ': 7.76, 'GYD': 209.00, 'HKD': 7.81, 'HNL': 24.70,
+    'HRK': 7.00, 'HTG': 132.00, 'HUF': 355.00, 'IDR': 15980.00, 'ILS': 3.72,
+    'INR': 83.50, 'IQD': 1310.00, 'IRR': 42000.00, 'ISK': 138.00, 'JMD': 155.00,
+    'JOD': 0.71, 'JPY': 156.45, 'KES': 131.00, 'KGS': 88.50, 'KHR': 4080.00,
+    'KMF': 452.00, 'KPW': 900.00, 'KRW': 1362.40, 'KWD': 0.31, 'KYD': 0.83,
+    'KZT': 442.00, 'LAK': 21400.00, 'LBP': 89500.00, 'LKR': 299.50, 'LRD': 194.00,
+    'LSL': 18.25, 'LYD': 4.83, 'MAD': 10.02, 'MDL': 17.70, 'MGA': 4400.00,
+    'MKD': 56.50, 'MMK': 2100.00, 'MNT': 3450.00, 'MOP': 8.05, 'MRU': 39.60,
+    'MUR': 46.20, 'MVR': 15.40, 'MWK': 1730.00, 'MXN': 16.68, 'MYR': 4.69,
+    'MZN': 63.90, 'NAD': 18.25, 'NGN': 1450.00, 'NIO': 36.80, 'NOK': 10.70,
+    'NPR': 133.60, 'NZD': 1.63, 'OMR': 0.38, 'PAB': 1.00, 'PEN': 3.72,
+    'PGK': 3.87, 'PHP': 57.85, 'PKR': 278.20, 'PLN': 3.93, 'PYG': 7450.00,
+    'QAR': 3.64, 'RON': 4.58, 'RSD': 108.00, 'RUB': 90.85, 'RWF': 1300.00,
+    'SAR': 3.75, 'SBD': 8.50, 'SCR': 13.50, 'SDG': 601.00, 'SEK': 10.74,
+    'SGD': 1.35, 'SHP': 0.79, 'SLL': 22000.00, 'SOS': 571.00, 'SRD': 34.20,
+    'SSP': 1000.00, 'STN': 22.50, 'SVC': 8.75, 'SYP': 13000.00, 'SZL': 18.25,
+    'THB': 36.35, 'TJS': 10.90, 'TMT': 3.50, 'TND': 3.12, 'TOP': 2.35,
+    'TRY': 32.22, 'TTD': 6.76, 'TWD': 32.30, 'TZS': 2590.00, 'UAH': 39.80,
+    'UGX': 3780.00, 'USD': 1.0, 'UYU': 38.50, 'UZS': 12600.00, 'VES': 36.50,
+    'VND': 25425.00, 'VUV': 118.00, 'WST': 2.70, 'XAF': 603.00, 'XCD': 2.70,
+    'XOF': 603.00, 'XPF': 110.00, 'YER': 250.00, 'ZAR': 18.25, 'ZMW': 25.20,
+    'ZWL': 361.90,
+  };
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _loadCachedRates();
     _convertUnits();
     _convertCurrency();
     _fetchLiveRates();
@@ -208,7 +293,21 @@ class _ConverterScreenState extends State<ConverterScreen> with SingleTickerProv
   @override
   void dispose() {
     _tabController.dispose();
+    _unitInput.dispose();
+    _currencyInput.dispose();
     super.dispose();
+  }
+
+  void _loadCachedRates() {
+    final cached = _storage.getCachedCurrencyRates();
+    if (cached.isNotEmpty) {
+      _liveRates = cached;
+      _lastUpdated = _storage.getCachedCurrencyRatesTime();
+      final timeLabel = _lastUpdated != null
+          ? DateFormat('MMM d, HH:mm').format(_lastUpdated!)
+          : '';
+      _ratesStatus = timeLabel.isEmpty ? "Cached rates" : "Cached ($timeLabel)";
+    }
   }
 
   Future<void> _fetchLiveRates() async {
@@ -218,151 +317,162 @@ class _ConverterScreenState extends State<ConverterScreen> with SingleTickerProv
       _ratesStatus = "Syncing live rates...";
     });
     try {
-      final response = await http.get(Uri.parse('https://open.er-api.com/v6/latest/USD')).timeout(const Duration(seconds: 8));
+      final response = await http
+          .get(Uri.parse('https://open.er-api.com/v6/latest/USD'))
+          .timeout(const Duration(seconds: 8));
+      if (!mounted) return;
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         if (data['result'] == 'success' && data['rates'] != null) {
           final Map<String, dynamic> rawRates = data['rates'];
           final Map<String, double> parsedRates = {};
           rawRates.forEach((key, value) {
-            if (value is num) {
-              parsedRates[key] = value.toDouble();
-            }
+            if (value is num) parsedRates[key] = value.toDouble();
           });
+          await _storage.saveCachedCurrencyRates(parsedRates);
+          if (!mounted) return;
           setState(() {
             _liveRates = parsedRates;
+            _lastUpdated = DateTime.now();
             _isLoadingRates = false;
-            _ratesStatus = "Live rates updated";
+            _ratesStatus = "Live • ${DateFormat('HH:mm').format(_lastUpdated!)}";
           });
           _convertCurrency();
           return;
         }
       }
-    } catch (e) {
-      debugPrint("Error fetching live rates: $e");
-    }
+    } catch (_) {}
+
+    if (!mounted) return;
     setState(() {
       _isLoadingRates = false;
-      _ratesStatus = "Offline Backup (Tap to retry)";
+      if (_liveRates.isNotEmpty && _lastUpdated != null) {
+        _ratesStatus = "Offline cache (${DateFormat('MMM d, HH:mm').format(_lastUpdated!)})";
+      } else {
+        _ratesStatus = "Offline backup (Tap to retry)";
+      }
     });
   }
 
-  // ==========================================
-  // Unit conversion logic (Length meters conversion standard)
-  // ==========================================
+  List<String> _unitsForCategory(String category) {
+    if (category == 'Temp') return _tempUnits;
+    return _unitFactors[category]!.keys.toList();
+  }
+
+  void _selectCategory(String cat) {
+    HapticHelper.triggerLightImpact();
+    final units = _unitsForCategory(cat);
+    setState(() {
+      _unitCategory = cat;
+      _unitFrom = units[0];
+      _unitTo = units.length > 1 ? units[1] : units[0];
+    });
+    _convertUnits();
+  }
+
   void _convertUnits() {
-    final double? val = double.tryParse(_unitInput.text);
-    if (val == null) {
-      setState(() => _unitResult = "Error: Invalid number input");
+    final double? val = double.tryParse(_unitInput.text.trim());
+    if (val == null || !val.isFinite) {
+      setState(() {
+        _unitResult = "Enter a valid number";
+        _unitNumericResult = "";
+      });
       return;
     }
 
-    // Convert everything to meters first
-    double metersVal = 0.0;
-    switch (_lengthFrom) {
-      case 'm':
-        metersVal = val;
-        break;
-      case 'km':
-        metersVal = val * 1000;
-        break;
-      case 'cm':
-        metersVal = val / 100;
-        break;
-      case 'mile':
-        metersVal = val * 1609.34;
-        break;
+    double finalVal;
+    if (_unitCategory == 'Temp') {
+      finalVal = _convertTemperature(val, _unitFrom, _unitTo);
+    } else {
+      final factors = _unitFactors[_unitCategory]!;
+      final baseVal = val * (factors[_unitFrom] ?? 1.0);
+      finalVal = baseVal / (factors[_unitTo] ?? 1.0);
     }
 
-    // Convert meters to output unit
-    double finalVal = 0.0;
-    switch (_lengthTo) {
-      case 'm':
-        finalVal = metersVal;
-        break;
-      case 'km':
-        finalVal = metersVal / 1000;
-        break;
-      case 'cm':
-        finalVal = metersVal * 100;
-        break;
-      case 'mile':
-        finalVal = metersVal / 1609.34;
-        break;
-    }
-
+    final formatted = MathParser.formatNumber(finalVal, maxDecimals: 6);
     setState(() {
-      _unitResult = "${val.toString()} $_lengthFrom = ${finalVal.toStringAsFixed(4)} $_lengthTo";
+      _unitNumericResult = formatted;
+      _unitResult = "${MathParser.formatNumber(val, maxDecimals: 4)} $_unitFrom  =  $formatted $_unitTo";
     });
   }
 
-  // ==========================================
-  // Currency converter logic (Offline fallback exchange rates)
-  // ==========================================
+  double _convertTemperature(double val, String from, String to) {
+    double celsius;
+    switch (from) {
+      case '°F':
+        celsius = (val - 32) * 5 / 9;
+        break;
+      case 'K':
+        celsius = val - 273.15;
+        break;
+      default:
+        celsius = val;
+    }
+    switch (to) {
+      case '°F':
+        return (celsius * 9 / 5) + 32;
+      case 'K':
+        return celsius + 273.15;
+      default:
+        return celsius;
+    }
+  }
+
   void _convertCurrency() {
-    final double? val = double.tryParse(_currencyInput.text);
-    if (val == null) {
-      setState(() => _currencyResult = "Error: Invalid number input");
+    final double? val = double.tryParse(_currencyInput.text.trim());
+    if (val == null || !val.isFinite) {
+      setState(() {
+        _currencyResult = "Enter a valid amount";
+        _currencyRateLine = "";
+        _currencyNumericResult = "";
+      });
       return;
     }
 
-    // Static standard values maps (simulates API results offline)
-    final Map<String, double> usdRates = {
-      'AED': 3.67, 'AFN': 70.80, 'ALL': 92.50, 'AMD': 388.00, 'ANG': 1.79,
-      'AOA': 850.00, 'ARS': 890.00, 'AUD': 1.50, 'AWG': 1.79, 'AZN': 1.70,
-      'BAM': 1.80, 'BBD': 2.00, 'BDT': 117.00, 'BGN': 1.80, 'BHD': 0.38,
-      'BIF': 2870.00, 'BMD': 1.00, 'BND': 1.35, 'BOB': 6.91, 'BRL': 5.15,
-      'BSD': 1.00, 'BTN': 83.50, 'BWP': 13.60, 'BYN': 3.27, 'BZD': 2.00,
-      'CAD': 1.36, 'CDF': 2780.00, 'CHF': 0.91, 'CLP': 920.00, 'CNY': 7.24,
-      'COP': 3820.00, 'CRC': 515.00, 'CUP': 24.00, 'CVE': 101.40, 'CZK': 22.80,
-      'DJF': 177.70, 'DKK': 6.86, 'DOP': 58.20, 'DZD': 134.50, 'EGP': 47.10,
-      'ERN': 15.00, 'ETB': 57.30, 'EUR': 0.92, 'FJD': 2.24, 'FKP': 0.79,
-      'GBP': 0.79, 'GEL': 2.72, 'GHS': 14.50, 'GIP': 0.79, 'GMD': 67.80,
-      'GNF': 8600.00, 'GTQ': 7.76, 'GYD': 209.00, 'HKD': 7.81, 'HNL': 24.70,
-      'HRK': 7.00, 'HTG': 132.00, 'HUF': 355.00, 'IDR': 15980.00, 'ILS': 3.72,
-      'INR': 83.50, 'IQD': 1310.00, 'IRR': 42000.00, 'ISK': 138.00, 'JMD': 155.00,
-      'JOD': 0.71, 'JPY': 156.45, 'KES': 131.00, 'KGS': 88.50, 'KHR': 4080.00,
-      'KMF': 452.00, 'KPW': 900.00, 'KRW': 1362.40, 'KWD': 0.31, 'KYD': 0.83,
-      'KZT': 442.00, 'LAK': 21400.00, 'LBP': 89500.00, 'LKR': 299.50, 'LRD': 194.00,
-      'LSL': 18.25, 'LYD': 4.83, 'MAD': 10.02, 'MDL': 17.70, 'MGA': 4400.00,
-      'MKD': 56.50, 'MMK': 2100.00, 'MNT': 3450.00, 'MOP': 8.05, 'MRU': 39.60,
-      'MUR': 46.20, 'MVR': 15.40, 'MWK': 1730.00, 'MXN': 16.68, 'MYR': 4.69,
-      'MZN': 63.90, 'NAD': 18.25, 'NGN': 1450.00, 'NIO': 36.80, 'NOK': 10.70,
-      'NPR': 133.60, 'NZD': 1.63, 'OMR': 0.38, 'PAB': 1.00, 'PEN': 3.72,
-      'PGK': 3.87, 'PHP': 57.85, 'PKR': 278.20, 'PLN': 3.93, 'PYG': 7450.00,
-      'QAR': 3.64, 'RON': 4.58, 'RSD': 108.00, 'RUB': 90.85, 'RWF': 1300.00,
-      'SAR': 3.75, 'SBD': 8.50, 'SCR': 13.50, 'SDG': 601.00, 'SEK': 10.74,
-      'SGD': 1.35, 'SHP': 0.79, 'SLL': 22000.00, 'SOS': 571.00, 'SRD': 34.20,
-      'SSP': 1000.00, 'STN': 22.50, 'SVC': 8.75, 'SYP': 13000.00, 'SZL': 18.25,
-      'THB': 36.35, 'TJS': 10.90, 'TMT': 3.50, 'TND': 3.12, 'TOP': 2.35,
-      'TRY': 32.22, 'TTD': 6.76, 'TWD': 32.30, 'TZS': 2590.00, 'UAH': 39.80,
-      'UGX': 3780.00, 'USD': 1.0, 'UYU': 38.50, 'UZS': 12600.00, 'VES': 36.50,
-      'VND': 25425.00, 'VUV': 118.00, 'WST': 2.70, 'XAF': 603.00, 'XCD': 2.70,
-      'XOF': 603.00, 'XPF': 110.00, 'YER': 250.00, 'ZAR': 18.25, 'ZMW': 25.20,
-      'ZWL': 361.90
-    };
+    final activeRates = _liveRates.isNotEmpty ? _liveRates : _fallbackUsdRates;
+    final fromRate = activeRates[_currencyFrom] ?? 1.0;
+    final toRate = activeRates[_currencyTo] ?? 1.0;
 
-    final activeRates = _liveRates.isNotEmpty ? _liveRates : usdRates;
-
-    final double usdVal = val / (activeRates[_currencyFrom] ?? 1.0);
-    final double converted = usdVal * (activeRates[_currencyTo] ?? 1.0);
+    // Always compute unit exchange rate directly (avoids NaN when amount is 0)
+    final double unitRate = toRate / fromRate;
+    final double converted = val * unitRate;
 
     setState(() {
-      _currencyResult = "${val.toString()} $_currencyFrom = ${converted.toStringAsFixed(2)} $_currencyTo\n"
-          "(Rate: 1 $_currencyFrom = ${(converted / val).toStringAsFixed(4)} $_currencyTo)";
+      _currencyNumericResult = converted.toStringAsFixed(2);
+      _currencyResult = "${MathParser.formatNumber(val, maxDecimals: 2)} $_currencyFrom  =  ${converted.toStringAsFixed(2)} $_currencyTo";
+      _currencyRateLine = "1 $_currencyFrom = ${MathParser.formatNumber(unitRate, maxDecimals: 4)} $_currencyTo";
     });
+  }
+
+  void _copyValue(String value, String themeName) {
+    if (value.isEmpty) return;
+    HapticHelper.triggerLightImpact();
+    Clipboard.setData(ClipboardData(text: value));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.getElevatedSurfaceColor(themeName),
+          duration: const Duration(milliseconds: 1300),
+          content: Text(
+            "Copied $value",
+            style: AppTextStyles.bodyStyle(themeName, fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
+      );
   }
 
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<CalcProvider>(context);
-    final mode = provider.themeMode;
-    final accent = AppTheme.getAccentColor(mode);
+    final themeName = provider.activeTheme;
+    final accent = AppTheme.getAccentColor(themeName);
 
     return CustomScaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
+        scrolledUnderElevation: 0,
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_new_rounded, color: accent),
           onPressed: () {
@@ -371,254 +481,447 @@ class _ConverterScreenState extends State<ConverterScreen> with SingleTickerProv
           },
         ),
         title: Text(
-          "CONVERTER MODULES",
-          style: AppTextStyles.headerStyle(mode, fontSize: 16, glow: true),
+          "CONVERTER SUITE",
+          style: AppTextStyles.headerStyle(
+            themeName,
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.5,
+          ),
         ),
         bottom: TabBar(
           controller: _tabController,
           indicatorColor: accent,
+          indicatorWeight: 2.5,
           labelColor: accent,
-          unselectedLabelColor: AppTheme.getTextColor(mode).withOpacity(0.5),
+          unselectedLabelColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.55),
+          dividerColor: AppTheme.getDividerColor(themeName),
+          labelStyle: AppTextStyles.bodyStyle(themeName, fontSize: 13, fontWeight: FontWeight.w700),
           tabs: const [
-            Tab(text: "Length Units"),
-            Tab(text: "Live Currency"),
+            Tab(text: "Units"),
+            Tab(text: "Currency (156)"),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildLengthTab(mode, accent),
-          _buildCurrencyTab(mode, accent),
+          _buildUnitTab(themeName, accent),
+          _buildCurrencyTab(themeName, accent),
         ],
       ),
     );
   }
 
-  Widget _buildLengthTab(ThemeMode mode, Color accent) {
-    final list = ["m", "km", "cm", "mile"];
+  Widget _buildUnitTab(String themeName, Color accent) {
+    final units = _unitsForCategory(_unitCategory);
+
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
-      child: Padding(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          children: [
-            // Input value
-            _buildInputField("Value to convert", _unitInput, mode, onChanged: (_) => _convertUnits()),
-            const SizedBox(height: 16),
-
-            // Dropdowns selections
-            Row(
-              children: [
-                Expanded(child: _buildDropdown("From Unit", _lengthFrom, list, mode, (val) => setState(() {
-                  _lengthFrom = val!;
-                  _convertUnits();
-                }))),
-                const SizedBox(width: 16),
-                Icon(Icons.swap_horiz_rounded, color: accent),
-                const SizedBox(width: 16),
-                Expanded(child: _buildDropdown("To Unit", _lengthTo, list, mode, (val) => setState(() {
-                  _lengthTo = val!;
-                  _convertUnits();
-                }))),
-              ],
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Category Filter Chips
+          SizedBox(
+            height: 36,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _categories.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (context, idx) {
+                final cat = _categories[idx];
+                final active = _unitCategory == cat;
+                return ChoiceChip(
+                  label: Text(cat),
+                  selected: active,
+                  onSelected: (_) => _selectCategory(cat),
+                  selectedColor: accent,
+                  backgroundColor: AppTheme.getSurfaceColor(themeName, alpha: 0.72),
+                  side: BorderSide(
+                    color: active ? accent : AppTheme.getBorderSide(themeName).color,
+                  ),
+                  labelStyle: AppTextStyles.bodyStyle(
+                    themeName,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    customColor: active
+                        ? AppTheme.getOnAccentColor(accent)
+                        : AppTheme.getSubtleTextColor(themeName, alpha: 0.8),
+                  ),
+                  showCheckmark: false,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                );
+              },
             ),
-            const SizedBox(height: 32),
+          ),
+          const SizedBox(height: 18),
 
-            // Conversion result screen box (Glass container)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: AppTheme.getKeyColor(mode, isOperator: true).withOpacity(0.06),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.fromBorderSide(AppTheme.getBorderSide(mode)),
+          _buildInputField(
+            "Value to convert",
+            _unitInput,
+            themeName,
+            accent,
+            signed: true,
+            onChanged: (_) => _convertUnits(),
+          ),
+          const SizedBox(height: 16),
+
+          Row(
+            children: [
+              Expanded(
+                child: _buildDropdown(
+                  "From",
+                  _unitFrom,
+                  units,
+                  themeName,
+                  accent,
+                  (val) {
+                    if (val == null) return;
+                    setState(() => _unitFrom = val);
+                    _convertUnits();
+                  },
+                ),
               ),
-              child: Text(
-                _unitResult,
-                style: AppTextStyles.displayStyle(mode, fontSize: 20, glow: true),
-                textAlign: TextAlign.center,
+              const SizedBox(width: 8),
+              IconButton(
+                onPressed: () {
+                  HapticHelper.triggerLightImpact();
+                  setState(() {
+                    final tmp = _unitFrom;
+                    _unitFrom = _unitTo;
+                    _unitTo = tmp;
+                  });
+                  _convertUnits();
+                },
+                tooltip: "Swap units",
+                icon: Icon(Icons.swap_horiz_rounded, color: accent),
+                style: IconButton.styleFrom(
+                  backgroundColor: accent.withValues(alpha: 0.12),
+                ),
               ),
-            ),
-          ],
-        ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildDropdown(
+                  "To",
+                  _unitTo,
+                  units,
+                  themeName,
+                  accent,
+                  (val) {
+                    if (val == null) return;
+                    setState(() => _unitTo = val);
+                    _convertUnits();
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+
+          _buildResultCard(
+            themeName: themeName,
+            accent: accent,
+            title: "${_unitCategory.toUpperCase()} RESULT",
+            primaryText: _unitResult,
+            onCopy: _unitNumericResult.isEmpty
+                ? null
+                : () => _copyValue(_unitNumericResult, themeName),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildCurrencyTab(ThemeMode mode, Color accent) {
-    final list = [
-      "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN",
-      "BAM", "BBD", "BDT", "BGN", "BHD", "BIF", "BMD", "BND", "BOB", "BRL",
-      "BSD", "BTN", "BWP", "BYN", "BZD", "CAD", "CDF", "CHF", "CLP", "CNY",
-      "COP", "CRC", "CUP", "CVE", "CZK", "DJF", "DKK", "DOP", "DZD", "EGP",
-      "ERN", "ETB", "EUR", "FJD", "FKP", "GBP", "GEL", "GHS", "GIP", "GMD",
-      "GNF", "GTQ", "GYD", "HKD", "HNL", "HRK", "HTG", "HUF", "IDR", "ILS",
-      "INR", "IQD", "IRR", "ISK", "JMD", "JOD", "JPY", "KES", "KGS", "KHR",
-      "KMF", "KPW", "KRW", "KWD", "KYD", "KZT", "LAK", "LBP", "LKR", "LRD",
-      "LSL", "LYD", "MAD", "MDL", "MGA", "MKD", "MMK", "MNT", "MOP", "MRU",
-      "MUR", "MVR", "MWK", "MXN", "MYR", "MZN", "NAD", "NGN", "NIO", "NOK",
-      "NPR", "NZD", "OMR", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG",
-      "QAR", "RON", "RSD", "RUB", "RWF", "SAR", "SBD", "SCR", "SDG", "SEK",
-      "SGD", "SHP", "SLL", "SOS", "SRD", "SSP", "STN", "SVC", "SYP", "SZL",
-      "THB", "TJS", "TMT", "TND", "TOP", "TRY", "TTD", "TWD", "TZS", "UAH",
-      "UGX", "USD", "UYU", "UZS", "VES", "VND", "VUV", "WST", "XAF", "XCD",
-      "XOF", "XPF", "YER", "ZAR", "ZMW", "ZWL"
-    ];
+  Widget _buildCurrencyTab(String themeName, Color accent) {
+    final codes = _currencyNames.keys.toList();
+
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
-      child: Padding(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          children: [
-            // Input value
-            _buildInputField("Amount to convert", _currencyInput, mode, onChanged: (_) => _convertCurrency()),
-            const SizedBox(height: 16),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildInputField(
+            "Amount",
+            _currencyInput,
+            themeName,
+            accent,
+            signed: false,
+            onChanged: (_) => _convertCurrency(),
+          ),
+          const SizedBox(height: 16),
 
-            // Tactile search-enabled selectors
-            Row(
-              children: [
-                Expanded(
-                  child: _buildCurrencySelectorButton(
-                    "From Currency",
-                    _currencyFrom,
-                    list,
-                    mode,
-                    accent,
-                    (val) => setState(() {
-                      _currencyFrom = val;
-                      _convertCurrency();
-                    }),
-                  ),
+          Row(
+            children: [
+              Expanded(
+                child: _buildCurrencySelectorButton(
+                  "From",
+                  _currencyFrom,
+                  codes,
+                  themeName,
+                  accent,
+                  (val) {
+                    setState(() => _currencyFrom = val);
+                    _convertCurrency();
+                  },
                 ),
-                const SizedBox(width: 12),
-                Icon(Icons.compare_arrows_rounded, color: accent),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildCurrencySelectorButton(
-                    "To Currency",
-                    _currencyTo,
-                    list,
-                    mode,
-                    accent,
-                    (val) => setState(() {
-                      _currencyTo = val;
-                      _convertCurrency();
-                    }),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                onPressed: () {
+                  HapticHelper.triggerLightImpact();
+                  setState(() {
+                    final tmp = _currencyFrom;
+                    _currencyFrom = _currencyTo;
+                    _currencyTo = tmp;
+                  });
+                  _convertCurrency();
+                },
+                tooltip: "Swap currencies",
+                icon: Icon(Icons.compare_arrows_rounded, color: accent),
+                style: IconButton.styleFrom(
+                  backgroundColor: accent.withValues(alpha: 0.12),
                 ),
-              ],
-            ),
-            const SizedBox(height: 32),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildCurrencySelectorButton(
+                  "To",
+                  _currencyTo,
+                  codes,
+                  themeName,
+                  accent,
+                  (val) {
+                    setState(() => _currencyTo = val);
+                    _convertCurrency();
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
 
-            // Conversion result screen box (Glass container)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: AppTheme.getKeyColor(mode, isOperator: true).withOpacity(0.06),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.fromBorderSide(AppTheme.getBorderSide(mode)),
-              ),
-              child: Text(
-                _currencyResult,
-                style: AppTextStyles.displayStyle(mode, fontSize: 18, glow: true),
-                textAlign: TextAlign.center,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: _liveRates.isNotEmpty ? Colors.greenAccent : Colors.orangeAccent,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: (_liveRates.isNotEmpty ? Colors.greenAccent : Colors.orangeAccent).withOpacity(0.5),
-                        blurRadius: 4,
-                        spreadRadius: 1,
+          _buildResultCard(
+            themeName: themeName,
+            accent: accent,
+            title: "CONVERTED AMOUNT",
+            primaryText: _currencyResult,
+            subtitleText: _currencyRateLine,
+            onCopy: _currencyNumericResult.isEmpty
+                ? null
+                : () => _copyValue(_currencyNumericResult, themeName),
+          ),
+          const SizedBox(height: 16),
+
+          // Live Status Pill
+          Center(
+            child: InkWell(
+              onTap: _isLoadingRates ? null : _fetchLiveRates,
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: AppTheme.getSurfaceColor(themeName, alpha: 0.72),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.fromBorderSide(AppTheme.getBorderSide(themeName)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_isLoadingRates)
+                      SizedBox(
+                        width: 11,
+                        height: 11,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.6,
+                          valueColor: AlwaysStoppedAnimation<Color>(accent),
+                        ),
+                      )
+                    else
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: _liveRates.isNotEmpty
+                              ? AppTheme.getSuccessColor(themeName)
+                              : AppTheme.getWarningColor(themeName),
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  _ratesStatus,
-                  style: AppTextStyles.bodyStyle(mode, fontSize: 10, customColor: AppTheme.getTextColor(mode).withOpacity(0.4)),
-                ),
-                if (_isLoadingRates) ...[
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 10,
-                    height: 10,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.5,
-                      valueColor: AlwaysStoppedAnimation<Color>(accent),
+                    const SizedBox(width: 8),
+                    Text(
+                      _ratesStatus,
+                      style: AppTextStyles.bodyStyle(
+                        themeName,
+                        fontSize: 11.5,
+                        customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.75),
+                      ),
                     ),
-                  ),
-                ] else if (_liveRates.isEmpty) ...[
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: _fetchLiveRates,
-                    child: Icon(Icons.refresh_rounded, size: 12, color: accent),
-                  ),
-                ],
-              ],
+                    if (!_isLoadingRates) ...[
+                      const SizedBox(width: 6),
+                      Icon(Icons.refresh_rounded, size: 14, color: accent),
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildInputField(String label, TextEditingController ctrl, ThemeMode mode, {required ValueChanged<String> onChanged}) {
+  Widget _buildResultCard({
+    required String themeName,
+    required Color accent,
+    required String title,
+    required String primaryText,
+    String? subtitleText,
+    VoidCallback? onCopy,
+  }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        color: AppTheme.getKeyColor(mode, isOperator: true).withOpacity(0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.getAccentColor(mode).withOpacity(0.1), width: 1.2),
+        color: AppTheme.getSurfaceColor(themeName, alpha: 0.88),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.fromBorderSide(AppTheme.getBorderSide(themeName, active: true)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                title,
+                style: AppTextStyles.labelStyle(themeName, fontSize: 10, customColor: accent),
+              ),
+              if (onCopy != null) ...[
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: onCopy,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Icon(
+                    Icons.copy_rounded,
+                    size: 14,
+                    color: AppTheme.getSubtleTextColor(themeName, alpha: 0.6),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            primaryText,
+            style: AppTextStyles.displayStyle(
+              themeName,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              glow: true,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          if (subtitleText != null && subtitleText.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              subtitleText,
+              style: AppTextStyles.monoStyle(
+                themeName,
+                fontSize: 12,
+                customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.65),
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInputField(
+    String label,
+    TextEditingController ctrl,
+    String themeName,
+    Color accent, {
+    required bool signed,
+    required ValueChanged<String> onChanged,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppTheme.getSurfaceColor(themeName, alpha: 0.86),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.fromBorderSide(AppTheme.getBorderSide(themeName)),
       ),
       child: TextField(
         controller: ctrl,
         onChanged: onChanged,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        style: AppTextStyles.bodyStyle(mode, fontSize: 14, fontWeight: FontWeight.w600),
+        keyboardType: TextInputType.numberWithOptions(decimal: true, signed: signed),
+        style: AppTextStyles.displayStyle(themeName, fontSize: 19, fontWeight: FontWeight.w600),
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: TextStyle(color: AppTheme.getTextColor(mode).withOpacity(0.4)),
+          labelStyle: AppTextStyles.bodyStyle(
+            themeName,
+            fontSize: 12,
+            customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.58),
+          ),
           border: InputBorder.none,
         ),
       ),
     );
   }
 
-  Widget _buildDropdown(String label, String value, List<String> items, ThemeMode mode, ValueChanged<String?> onChanged) {
+  Widget _buildDropdown(
+    String label,
+    String value,
+    List<String> items,
+    String themeName,
+    Color accent,
+    ValueChanged<String?> onChanged,
+  ) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
       decoration: BoxDecoration(
-        color: AppTheme.getKeyColor(mode, isOperator: true).withOpacity(0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.getAccentColor(mode).withOpacity(0.1), width: 1.2),
+        color: AppTheme.getSurfaceColor(themeName, alpha: 0.86),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.fromBorderSide(AppTheme.getBorderSide(themeName)),
       ),
-      child: DropdownButtonFormField<String>(
-        value: value,
-        items: items.map((unit) => DropdownMenuItem(value: unit, child: Text(unit.toUpperCase()))).toList(),
-        onChanged: (val) {
-          HapticHelper.triggerLightImpact();
-          onChanged(val);
-        },
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: TextStyle(color: AppTheme.getTextColor(mode).withOpacity(0.4)),
-          border: InputBorder.none,
-        ),
-        dropdownColor: AppTheme.getKeyColor(mode, isOperator: true),
-        style: AppTextStyles.bodyStyle(mode, fontSize: 14, fontWeight: FontWeight.w600),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: AppTextStyles.bodyStyle(
+              themeName,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.55),
+            ),
+          ),
+          DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: items.contains(value) ? value : items.first,
+              isExpanded: true,
+              isDense: true,
+              icon: Icon(Icons.keyboard_arrow_down_rounded, color: accent, size: 20),
+              dropdownColor: AppTheme.getElevatedSurfaceColor(themeName),
+              style: AppTextStyles.monoStyle(
+                themeName,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                customColor: accent,
+              ),
+              items: items
+                  .map((unit) => DropdownMenuItem(value: unit, child: Text(unit)))
+                  .toList(),
+              onChanged: (val) {
+                HapticHelper.triggerLightImpact();
+                onChanged(val);
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -627,23 +930,23 @@ class _ConverterScreenState extends State<ConverterScreen> with SingleTickerProv
     String label,
     String currentValue,
     List<String> list,
-    ThemeMode mode,
+    String themeName,
     Color accent,
     ValueChanged<String> onSelected,
   ) {
-    final displayName = currencyNames[currentValue] ?? '';
-    
-    return GestureDetector(
-      onTap: () => _showCurrencySearchSheet(currentValue, list, mode, accent, onSelected),
+    final displayName = _currencyNames[currentValue] ?? '';
+
+    return InkWell(
+      onTap: () => _showCurrencySearchSheet(currentValue, list, themeName, accent, onSelected),
+      borderRadius: BorderRadius.circular(16),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: AppTheme.getKeyColor(mode, isOperator: true).withOpacity(0.08),
+          color: AppTheme.getSurfaceColor(themeName, alpha: 0.86),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppTheme.getAccentColor(mode).withOpacity(0.1), width: 1.2),
+          border: Border.fromBorderSide(AppTheme.getBorderSide(themeName)),
         ),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(
               child: Column(
@@ -651,36 +954,32 @@ class _ConverterScreenState extends State<ConverterScreen> with SingleTickerProv
                 children: [
                   Text(
                     label,
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: AppTheme.getTextColor(mode).withOpacity(0.4),
+                    style: AppTextStyles.bodyStyle(
+                      themeName,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w600,
+                      customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.55),
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Text(
-                        currentValue,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: accent,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.getTextColor(mode).withOpacity(0.6),
-                          ),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 2),
+                  Text(
+                    currentValue,
+                    style: AppTextStyles.monoStyle(
+                      themeName,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      customColor: accent,
+                    ),
+                  ),
+                  Text(
+                    displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.bodyStyle(
+                      themeName,
+                      fontSize: 10.5,
+                      customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.58),
+                    ),
                   ),
                 ],
               ),
@@ -695,163 +994,151 @@ class _ConverterScreenState extends State<ConverterScreen> with SingleTickerProv
   void _showCurrencySearchSheet(
     String currentValue,
     List<String> list,
-    ThemeMode mode,
+    String themeName,
     Color accent,
     ValueChanged<String> onSelected,
   ) {
     String searchQuery = "";
-    
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withOpacity(0.6),
-      builder: (context) {
+      barrierColor: Colors.black.withValues(alpha: 0.55),
+      builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
             final filteredList = list.where((code) {
-              final name = (currencyNames[code] ?? '').toLowerCase();
-              final cCode = code.toLowerCase();
+              final name = (_currencyNames[code] ?? '').toLowerCase();
               final q = searchQuery.toLowerCase();
-              return cCode.contains(q) || name.contains(q);
+              return code.toLowerCase().contains(q) || name.contains(q);
             }).toList();
-
-            final activeTheme = AppTheme.currentTheme;
 
             return Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
               child: Container(
-                height: MediaQuery.of(context).size.height * 0.65,
+                height: MediaQuery.of(context).size.height * 0.68,
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: AppTheme.getBgGradient(activeTheme),
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
+                  color: AppTheme.getElevatedSurfaceColor(themeName),
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                  border: Border(top: AppTheme.getBorderSide(activeTheme)),
+                  border: Border(top: AppTheme.getBorderSide(themeName)),
                 ),
                 child: SafeArea(
                   child: Column(
                     children: [
-                      // Handle Bar
                       Container(
                         width: 40,
-                        height: 5,
-                        margin: const EdgeInsets.only(top: 12, bottom: 8),
+                        height: 4,
+                        margin: const EdgeInsets.only(top: 12, bottom: 10),
                         decoration: BoxDecoration(
-                          color: AppTheme.getTextColor(activeTheme).withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(2.5),
+                          color: AppTheme.getSubtleTextColor(themeName, alpha: 0.25),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
-                      
-                      // Header Title
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                        child: Text(
-                          "SELECT CURRENCY",
-                          style: AppTextStyles.headerStyle(mode, fontSize: 16, glow: true),
-                        ),
+                      Text(
+                        "SELECT CURRENCY",
+                        style: AppTextStyles.headerStyle(themeName, fontSize: 15, letterSpacing: 1.4),
                       ),
-
-                      // Search Field Box
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
                         child: TextField(
                           autofocus: true,
-                          style: TextStyle(color: AppTheme.getTextColor(activeTheme)),
+                          style: AppTextStyles.bodyStyle(themeName),
                           decoration: InputDecoration(
-                            hintText: "Search by code or country (e.g. INR, India...)",
-                            hintStyle: TextStyle(color: AppTheme.getTextColor(activeTheme).withOpacity(0.3)),
+                            hintText: "Search code or country (e.g. INR, EUR)...",
+                            hintStyle: TextStyle(
+                              color: AppTheme.getSubtleTextColor(themeName, alpha: 0.42),
+                            ),
                             prefixIcon: Icon(Icons.search_rounded, color: accent),
                             filled: true,
-                            fillColor: Colors.white.withOpacity(0.04),
+                            fillColor: AppTheme.getSurfaceColor(themeName, alpha: 0.65),
                             border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              borderSide: BorderSide(color: accent.withOpacity(0.2)),
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: AppTheme.getBorderSide(themeName),
                             ),
                             focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              borderSide: BorderSide(color: accent, width: 1.5),
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide(color: accent, width: 1.4),
                             ),
                           ),
-                          onChanged: (val) {
-                            setSheetState(() {
-                              searchQuery = val;
-                            });
-                          },
+                          onChanged: (val) => setSheetState(() => searchQuery = val),
                         ),
                       ),
-
-                      const SizedBox(height: 12),
-
-                      // High-performance smooth list
                       Expanded(
                         child: filteredList.isEmpty
-                          ? Center(
-                              child: Text(
-                                "No currencies match your search",
-                                style: TextStyle(color: AppTheme.getTextColor(activeTheme).withOpacity(0.4)),
-                              ),
-                            )
-                          : ListView.builder(
-                              physics: const BouncingScrollPhysics(),
-                              itemCount: filteredList.length,
-                              itemBuilder: (context, idx) {
-                                final code = filteredList[idx];
-                                final fullName = currencyNames[code] ?? '';
-                                final isSelected = code == currentValue;
-
-                                return Container(
-                                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: isSelected ? accent.withOpacity(0.08) : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(14),
+                            ? Center(
+                                child: Text(
+                                  "No currencies match \"$searchQuery\"",
+                                  style: AppTextStyles.bodyStyle(
+                                    themeName,
+                                    customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.5),
                                   ),
-                                  child: ListTile(
-                                    leading: Container(
-                                      width: 48,
-                                      height: 48,
-                                      decoration: BoxDecoration(
-                                        color: accent.withOpacity(isSelected ? 0.2 : 0.05),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Text(
-                                        code,
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                          color: isSelected ? accent : AppTheme.getTextColor(activeTheme),
+                                ),
+                              )
+                            : ListView.builder(
+                                physics: const BouncingScrollPhysics(),
+                                itemCount: filteredList.length,
+                                itemBuilder: (context, idx) {
+                                  final code = filteredList[idx];
+                                  final fullName = _currencyNames[code] ?? '';
+                                  final isSelected = code == currentValue;
+
+                                  return Container(
+                                    margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? accent.withValues(alpha: 0.12)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: ListTile(
+                                      leading: Container(
+                                        width: 46,
+                                        height: 46,
+                                        decoration: BoxDecoration(
+                                          color: accent.withValues(alpha: isSelected ? 0.22 : 0.08),
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          code,
+                                          style: AppTextStyles.monoStyle(
+                                            themeName,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            customColor: isSelected
+                                                ? accent
+                                                : AppTheme.getTextColor(themeName),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    title: Text(
-                                      code,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.getTextColor(activeTheme),
+                                      title: Text(
+                                        code,
+                                        style: AppTextStyles.bodyStyle(
+                                          themeName,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
-                                    ),
-                                    subtitle: Text(
-                                      fullName,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: AppTheme.getTextColor(activeTheme).withOpacity(0.5),
+                                      subtitle: Text(
+                                        fullName,
+                                        style: AppTextStyles.bodyStyle(
+                                          themeName,
+                                          fontSize: 12,
+                                          customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.6),
+                                        ),
                                       ),
+                                      trailing: isSelected
+                                          ? Icon(Icons.check_circle_rounded, color: accent)
+                                          : null,
+                                      onTap: () {
+                                        HapticHelper.triggerMediumImpact();
+                                        onSelected(code);
+                                        Navigator.pop(sheetCtx);
+                                      },
                                     ),
-                                    trailing: isSelected
-                                        ? Icon(Icons.check_circle_rounded, color: accent)
-                                        : null,
-                                    onTap: () {
-                                      HapticHelper.triggerMediumImpact();
-                                      onSelected(code);
-                                      Navigator.pop(context);
-                                    },
-                                  ),
-                                );
-                              },
-                            ),
+                                  );
+                                },
+                              ),
                       ),
                     ],
                   ),

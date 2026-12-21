@@ -6,26 +6,29 @@ import '../../../../core/theme/text_styles.dart';
 import '../../../../core/utils/haptic_helper.dart';
 import '../providers/calc_provider.dart';
 
-/// Elite settings panel configuring haptics, TTS speech metrics, and dynamic themes.
+/// Polished settings modal configuring visual themes, angle mode, haptics, and TTS readout.
 class SettingsPanel extends StatelessWidget {
-  const SettingsPanel({Key? key}) : super(key: key);
+  const SettingsPanel({super.key});
 
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<CalcProvider>(context);
-    final mode = provider.themeMode;
-    final accent = AppTheme.getAccentColor(mode);
+    final themeName = provider.activeTheme;
+    final accent = AppTheme.getAccentColor(themeName);
+    final danger = AppTheme.getDangerColor(themeName);
 
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        color: AppTheme.currentTheme == "light_aurora"
-            ? Colors.white.withOpacity(0.96)
-            : const Color(0xFF0F1016).withOpacity(0.95),
+        color: AppTheme.getElevatedSurfaceColor(themeName).withValues(alpha: 0.98),
         borderRadius: BorderRadius.circular(28),
-        border: Border.fromBorderSide(AppTheme.getBorderSide(mode)),
-        boxShadow: const [
-          BoxShadow(color: Colors.black45, blurRadius: 20, spreadRadius: 4),
+        border: Border.fromBorderSide(AppTheme.getBorderSide(themeName)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: AppTheme.isLight(themeName) ? 0.14 : 0.45),
+            blurRadius: 24,
+            spreadRadius: 2,
+          ),
         ],
       ),
       child: SingleChildScrollView(
@@ -35,25 +38,29 @@ class SettingsPanel extends StatelessWidget {
           children: [
             // Header
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(Icons.tune_rounded, color: accent, size: 20),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: Row(
-                    children: [
-                      Icon(Icons.settings_rounded, color: accent, size: 24),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          "VoxCalc Parameters",
-                          style: AppTextStyles.headerStyle(mode, fontSize: 16),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    "System Settings",
+                    style: AppTextStyles.headerStyle(themeName, fontSize: 17),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 IconButton(
-                  icon: Icon(Icons.close_rounded, color: AppTheme.getTextColor(mode).withOpacity(0.6)),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    color: AppTheme.getSubtleTextColor(themeName),
+                  ),
                   onPressed: () {
                     HapticHelper.triggerLightImpact();
                     Navigator.pop(context);
@@ -61,45 +68,84 @@ class SettingsPanel extends StatelessWidget {
                 ),
               ],
             ),
-            const Divider(color: Colors.white12),
-            const SizedBox(height: 16),
+            Divider(color: AppTheme.getDividerColor(themeName)),
+            const SizedBox(height: 14),
 
-            // 1. Dynamic Visual Themes Selector
+            // 1. Visual Themes Selector with Color Swatches
             Text(
-              "VISUAL THEME INTERFACE",
-              style: AppTextStyles.bodyStyle(
-                mode,
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                customColor: accent.withOpacity(0.8),
-              ),
+              "VISUAL THEME",
+              style: AppTextStyles.labelStyle(themeName, fontSize: 10, customColor: accent),
             ),
             const SizedBox(height: 10),
             Row(
               children: [
-                _buildThemeCard(context, "dark_fusion", "Fusion", provider, mode, accent),
-                const SizedBox(width: 6),
-                _buildThemeCard(context, "cyberpunk", "Cyber", provider, mode, accent),
-                const SizedBox(width: 6),
-                _buildThemeCard(context, "light_aurora", "Aurora", provider, mode, accent),
+                _buildThemeCard(
+                  themeName: "dark_fusion",
+                  activeTheme: themeName,
+                  label: "Obsidian",
+                  swatch: const Color(0xFF38BDF8),
+                  provider: provider,
+                ),
+                const SizedBox(width: 8),
+                _buildThemeCard(
+                  themeName: "cyberpunk",
+                  activeTheme: themeName,
+                  label: "Velvet",
+                  swatch: const Color(0xFFF43F5E),
+                  provider: provider,
+                ),
+                const SizedBox(width: 8),
+                _buildThemeCard(
+                  themeName: "light_aurora",
+                  activeTheme: themeName,
+                  label: "Daylight",
+                  swatch: const Color(0xFF2563EB),
+                  provider: provider,
+                ),
               ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 18),
 
-            // 2. Sensory Feedback Configs
+            // 2. Angle Mode
+            Text(
+              "TRIGONOMETRY MODE",
+              style: AppTextStyles.labelStyle(themeName, fontSize: 10, customColor: accent),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                _buildAnglePill(
+                  label: "Radians (RAD)",
+                  selected: !provider.isDegreeMode,
+                  themeName: themeName,
+                  accent: accent,
+                  onTap: () {
+                    if (provider.isDegreeMode) provider.toggleAngleMode();
+                  },
+                ),
+                const SizedBox(width: 8),
+                _buildAnglePill(
+                  label: "Degrees (DEG)",
+                  selected: provider.isDegreeMode,
+                  themeName: themeName,
+                  accent: accent,
+                  onTap: () {
+                    if (!provider.isDegreeMode) provider.toggleAngleMode();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+
+            // 3. Sensory Feedback Configs
             Text(
               "SENSORY SYSTEMS",
-              style: AppTextStyles.bodyStyle(
-                mode,
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                customColor: accent.withOpacity(0.8),
-              ),
+              style: AppTextStyles.labelStyle(themeName, fontSize: 10, customColor: accent),
             ),
             _buildSwitchTile(
-              "Haptic Vibration Feedback",
+              "Haptic Feedback",
               provider.hapticsEnabled,
-              mode,
+              themeName,
               accent,
               (val) => provider.updateSettings(
                 haptics: val,
@@ -110,9 +156,9 @@ class SettingsPanel extends StatelessWidget {
               ),
             ),
             _buildSwitchTile(
-              "Tactile Key Click Sounds",
+              "Key Click Sounds",
               provider.soundsEnabled,
-              mode,
+              themeName,
               accent,
               (val) => provider.updateSettings(
                 haptics: provider.hapticsEnabled,
@@ -123,9 +169,9 @@ class SettingsPanel extends StatelessWidget {
               ),
             ),
             _buildSwitchTile(
-              "Synthetic TTS Voice Readout",
+              "Voice Readout (TTS)",
               provider.ttsEnabled,
-              mode,
+              themeName,
               accent,
               (val) => provider.updateSettings(
                 haptics: provider.hapticsEnabled,
@@ -135,13 +181,26 @@ class SettingsPanel extends StatelessWidget {
                 volume: provider.speechVolume,
               ),
             ),
-            const SizedBox(height: 16),
 
-            // 3. Audio Rate and volume sliders
+            // 4. TTS Audio Sliders
             if (provider.ttsEnabled) ...[
-              Text(
-                "TTS AUDIO READOUT VOLUME",
-                style: AppTextStyles.bodyStyle(mode, fontSize: 9, fontWeight: FontWeight.bold),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    "VOICE VOLUME",
+                    style: AppTextStyles.labelStyle(
+                      themeName,
+                      fontSize: 9.5,
+                      customColor: AppTheme.getSubtleTextColor(themeName),
+                    ),
+                  ),
+                  Text(
+                    "${(provider.speechVolume * 100).round()}%",
+                    style: AppTextStyles.monoStyle(themeName, fontSize: 11.5, customColor: accent),
+                  ),
+                ],
               ),
               Slider(
                 value: provider.speechVolume,
@@ -153,11 +212,24 @@ class SettingsPanel extends StatelessWidget {
                   volume: val,
                 ),
                 activeColor: accent,
-                inactiveColor: accent.withOpacity(0.2),
+                inactiveColor: accent.withValues(alpha: 0.18),
               ),
-              Text(
-                "TTS AUDIO READOUT SPEED",
-                style: AppTextStyles.bodyStyle(mode, fontSize: 9, fontWeight: FontWeight.bold),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    "VOICE SPEED",
+                    style: AppTextStyles.labelStyle(
+                      themeName,
+                      fontSize: 9.5,
+                      customColor: AppTheme.getSubtleTextColor(themeName),
+                    ),
+                  ),
+                  Text(
+                    "${(provider.speechRate * 100).round()}%",
+                    style: AppTextStyles.monoStyle(themeName, fontSize: 11.5, customColor: accent),
+                  ),
+                ],
               ),
               Slider(
                 value: provider.speechRate,
@@ -169,36 +241,95 @@ class SettingsPanel extends StatelessWidget {
                   volume: provider.speechVolume,
                 ),
                 activeColor: accent,
-                inactiveColor: accent.withOpacity(0.2),
+                inactiveColor: accent.withValues(alpha: 0.18),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: provider.testVoice,
+                  icon: Icon(Icons.volume_up_rounded, size: 17, color: accent),
+                  label: Text(
+                    "Test Voice",
+                    style: AppTextStyles.bodyStyle(
+                      themeName,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      customColor: accent,
+                    ),
+                  ),
+                ),
               ),
             ],
+
+            Divider(color: AppTheme.getDividerColor(themeName)),
+            const SizedBox(height: 4),
+            Center(
+              child: TextButton.icon(
+                onPressed: () {
+                  HapticHelper.triggerMediumImpact();
+                  showDialog(
+                    context: context,
+                    builder: (dialogCtx) => AlertDialog(
+                      backgroundColor: AppTheme.getElevatedSurfaceColor(themeName),
+                      title: Text("Reset Settings?", style: AppTextStyles.headerStyle(themeName)),
+                      content: Text(
+                        "Restore default theme, audio, and angle mode preferences? Your calculation history will be preserved.",
+                        style: AppTextStyles.bodyStyle(
+                          themeName,
+                          customColor: AppTheme.getSubtleTextColor(themeName),
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogCtx),
+                          child: Text("Cancel", style: TextStyle(color: AppTheme.getTextColor(themeName))),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            provider.resetPreferences();
+                            Navigator.pop(dialogCtx);
+                          },
+                          child: Text("Reset", style: TextStyle(color: danger)),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+                icon: Icon(Icons.restart_alt_rounded, size: 17, color: danger),
+                label: Text(
+                  "Reset Defaults",
+                  style: AppTextStyles.bodyStyle(
+                    themeName,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    customColor: danger,
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildThemeCard(
-    BuildContext context,
-    String themeName,
-    String label,
-    CalcProvider provider,
-    ThemeMode mode,
-    Color accent,
-  ) {
-    final bool isSelected = provider.activeTheme == themeName;
-    final bool isLight = AppTheme.currentTheme == "light_aurora";
-
-    Color cardBg;
-    Color textColor;
-
-    if (isSelected) {
-      cardBg = accent;
-      textColor = themeName == "light_aurora" ? const Color(0xFF1E293B) : Colors.black;
-    } else {
-      cardBg = isLight ? Colors.black.withOpacity(0.04) : Colors.white.withOpacity(0.06);
-      textColor = AppTheme.getTextColor(mode).withOpacity(0.6);
-    }
+  Widget _buildThemeCard({
+    required String themeName,
+    required String activeTheme,
+    required String label,
+    required Color swatch,
+    required CalcProvider provider,
+  }) {
+    final bool isSelected = activeTheme == themeName;
+    final bool light = AppTheme.isLight(activeTheme);
+    final Color cardBg = isSelected
+        ? swatch
+        : (light
+            ? Colors.black.withValues(alpha: 0.04)
+            : Colors.white.withValues(alpha: 0.05));
+    final Color textColor = isSelected
+        ? AppTheme.getOnAccentColor(swatch)
+        : AppTheme.getSubtleTextColor(activeTheme, alpha: 0.78);
 
     return Expanded(
       child: GestureDetector(
@@ -206,25 +337,85 @@ class SettingsPanel extends StatelessWidget {
           HapticHelper.triggerMediumImpact();
           provider.setTheme(themeName);
         },
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
           decoration: BoxDecoration(
             color: cardBg,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: isSelected ? accent : Colors.transparent,
-              width: 1.5,
+              color: isSelected
+                  ? swatch
+                  : AppTheme.getBorderSide(activeTheme).color,
+              width: 1.2,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isSelected ? textColor : swatch,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  style: AppTextStyles.bodyStyle(
+                    activeTheme,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    customColor: textColor,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAnglePill({
+    required String label,
+    required bool selected,
+    required String themeName,
+    required Color accent,
+    required VoidCallback onTap,
+  }) {
+    final light = AppTheme.isLight(themeName);
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: selected
+                ? accent.withValues(alpha: 0.16)
+                : (light
+                    ? Colors.black.withValues(alpha: 0.04)
+                    : Colors.white.withValues(alpha: 0.04)),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? accent : AppTheme.getBorderSide(themeName).color,
+              width: 1.0,
             ),
           ),
           child: Text(
-            label.toUpperCase(),
-            style: AppTextStyles.bodyStyle(
-              mode,
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              customColor: textColor,
-            ),
+            label,
             textAlign: TextAlign.center,
+            style: AppTextStyles.bodyStyle(
+              themeName,
+              fontSize: 11.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              customColor: selected ? accent : AppTheme.getSubtleTextColor(themeName),
+            ),
           ),
         ),
       ),
@@ -234,23 +425,30 @@ class SettingsPanel extends StatelessWidget {
   Widget _buildSwitchTile(
     String title,
     bool val,
-    ThemeMode mode,
+    String themeName,
     Color accent,
     ValueChanged<bool> onChanged,
   ) {
     return ListTile(
+      dense: true,
+      visualDensity: VisualDensity.compact,
       contentPadding: EdgeInsets.zero,
       title: Text(
         title,
-        style: AppTextStyles.bodyStyle(mode, fontSize: 13, fontWeight: FontWeight.w500),
+        style: AppTextStyles.bodyStyle(
+          themeName,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w500,
+        ),
       ),
       trailing: Switch(
         value: val,
-        onChanged: (val) {
+        onChanged: (next) {
           HapticHelper.triggerLightImpact();
-          onChanged(val);
+          onChanged(next);
         },
-        activeColor: accent,
+        activeThumbColor: accent,
+        activeTrackColor: accent.withValues(alpha: 0.32),
       ),
     );
   }

@@ -6,27 +6,68 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/text_styles.dart';
 import '../../../../core/utils/haptic_helper.dart';
 import '../providers/calc_provider.dart';
+import 'custom_scaffold.dart';
 
-/// Elite, responsive touch-drawing handwriting canvas panel.
+/// Standalone screen route wrapping the Handwriting Canvas with a branded app bar.
+class HandwritingScreen extends StatelessWidget {
+  const HandwritingScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = Provider.of<CalcProvider>(context);
+    final themeName = provider.activeTheme;
+    final accent = AppTheme.getAccentColor(themeName);
+
+    return CustomScaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: Icon(Icons.arrow_back_ios_new_rounded, color: accent),
+          onPressed: () {
+            HapticHelper.triggerLightImpact();
+            Navigator.pop(context);
+          },
+        ),
+        title: Text(
+          "HANDWRITING CANVAS",
+          style: AppTextStyles.headerStyle(
+            themeName,
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.4,
+          ),
+        ),
+      ),
+      body: const HandwritingPanel(openKeypadOnSolve: true),
+    );
+  }
+}
+
+/// Interactive touch-drawing handwriting canvas with offline geometric stroke recognition.
 class HandwritingPanel extends StatefulWidget {
-  const HandwritingPanel({Key? key}) : super(key: key);
+  final bool openKeypadOnSolve;
+
+  const HandwritingPanel({super.key, this.openKeypadOnSolve = false});
 
   @override
   State<HandwritingPanel> createState() => _HandwritingPanelState();
 }
 
 class _HandwritingPanelState extends State<HandwritingPanel> {
-  // Stroke points database
   final List<List<Offset>> _strokes = [];
   final List<List<Offset>> _undoneStrokes = [];
-  
+
   bool _isScanning = false;
+  String? _lastDecoded;
 
   void _clearCanvas() {
     HapticHelper.triggerMediumImpact();
     setState(() {
       _strokes.clear();
       _undoneStrokes.clear();
+      _lastDecoded = null;
     });
   }
 
@@ -46,51 +87,84 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
     });
   }
 
-  /// Triggers a scanning sweep animation and parses canvas strokes to digits
-  void _scanAndSolve(CalcProvider provider) async {
-    if (_strokes.isEmpty) return;
+  Future<void> _scanAndSolve(CalcProvider provider) async {
+    if (_strokes.isEmpty || _isScanning) return;
 
     HapticHelper.triggerMediumImpact();
-    setState(() => _isScanning = true);
+    setState(() {
+      _isScanning = true;
+      _lastDecoded = null;
+    });
 
-    // 1. Play a futuristic scanning laser sweep (2 seconds)
-    await Future.delayed(const Duration(milliseconds: 2000));
+    await Future.delayed(const Duration(milliseconds: 1100));
     if (!mounted) return;
 
-    // 2. Stroke analysis logic
-    // Maps standard geometric stroke structures to standard equations offline.
-    // For our fully-functional offline delivery, we execute stroke path mappings:
     final String decodedEquation = _parseStrokesOffline();
-
     provider.inputHandwrittenMath(decodedEquation);
 
-    setState(() => _isScanning = false);
-    _clearCanvas();
+    final themeName = provider.activeTheme;
+    final accent = AppTheme.getAccentColor(themeName);
+
+    setState(() {
+      _isScanning = false;
+      _lastDecoded = "$decodedEquation  =  ${provider.result}";
+    });
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.getElevatedSurfaceColor(themeName),
+          duration: const Duration(seconds: 2),
+          content: Row(
+            children: [
+              Icon(Icons.auto_fix_high_rounded, color: accent, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  "Decoded: $decodedEquation → ${provider.result}",
+                  style: AppTextStyles.bodyStyle(
+                    themeName,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          action: widget.openKeypadOnSolve
+              ? SnackBarAction(
+                  label: "KEYPAD",
+                  textColor: accent,
+                  onPressed: () {
+                    provider.setTab(0);
+                    Navigator.of(context).pop();
+                  },
+                )
+              : null,
+        ),
+      );
   }
 
-  /// Parses coordinate vectors locally using a highly sophisticated 100% offline
-  /// geometric stroke-character grouping and classification algorithm.
   String _parseStrokesOffline() {
     if (_strokes.isEmpty) return "0";
 
-    // 1. Compute bounding box and geometry data for each stroke
-    List<_StrokeInfo> strokeInfos = [];
-    for (int i = 0; i < _strokes.length; i++) {
-      final stroke = _strokes[i];
+    final List<_StrokeInfo> strokeInfos = [];
+    for (final stroke in _strokes) {
       if (stroke.isEmpty) continue;
-      
+
       double minX = stroke.first.dx;
       double maxX = stroke.first.dx;
       double minY = stroke.first.dy;
       double maxY = stroke.first.dy;
-      
+
       for (final p in stroke) {
         if (p.dx < minX) minX = p.dx;
         if (p.dx > maxX) maxX = p.dx;
         if (p.dy < minY) minY = p.dy;
         if (p.dy > maxY) maxY = p.dy;
       }
-      
+
       strokeInfos.add(_StrokeInfo(
         points: stroke,
         minX: minX,
@@ -102,21 +176,23 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
 
     if (strokeInfos.isEmpty) return "0";
 
-    // 2. Sort stroke structures horizontally from left to right
     strokeInfos.sort((a, b) => a.centerX.compareTo(b.centerX));
 
-    // 3. Group overlapping or horizontally adjacent strokes into individual characters
-    List<List<_StrokeInfo>> characterGroups = [];
+    final List<List<_StrokeInfo>> characterGroups = [];
     for (final stroke in strokeInfos) {
       if (characterGroups.isEmpty) {
         characterGroups.add([stroke]);
       } else {
         final lastGroup = characterGroups.last;
-        double groupMaxX = lastGroup.map((s) => s.maxX).reduce((a, b) => a > b ? a : b);
-        
-        // If the stroke's left-bound overlaps or is close to the active group, merge it
-        double distance = stroke.minX - groupMaxX;
-        if (distance < 30.0 || stroke.minX < groupMaxX) {
+        final double groupMaxX =
+            lastGroup.map((s) => s.maxX).reduce((a, b) => a > b ? a : b);
+        final double groupMinX =
+            lastGroup.map((s) => s.minX).reduce((a, b) => a < b ? a : b);
+        final bool overlapsHorizontally =
+            stroke.minX <= groupMaxX && stroke.maxX >= groupMinX;
+        final double distance = stroke.minX - groupMaxX;
+
+        if (overlapsHorizontally || distance < 26.0) {
           lastGroup.add(stroke);
         } else {
           characterGroups.add([stroke]);
@@ -124,108 +200,89 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
       }
     }
 
-    // 4. Classify each grouped character and build the mathematical formula
-    String decodedEquation = "";
+    final StringBuffer decoded = StringBuffer();
     for (final group in characterGroups) {
-      decodedEquation += _classifyCharacterGroup(group);
+      decoded.write(_classifyCharacterGroup(group));
     }
 
-    return decodedEquation.isEmpty ? "0" : decodedEquation;
+    final result = decoded.toString();
+    return result.isEmpty ? "0" : result;
   }
 
-  /// Evaluates geometric features of grouped strokes to classify characters
   String _classifyCharacterGroup(List<_StrokeInfo> group) {
     if (group.isEmpty) return "";
 
-    // Calculate bounding box of the entire group
-    double minX = group.map((s) => s.minX).reduce((a, b) => a < b ? a : b);
-    double maxX = group.map((s) => s.maxX).reduce((a, b) => a > b ? a : b);
-    double minY = group.map((s) => s.minY).reduce((a, b) => a < b ? a : b);
-    double maxY = group.map((s) => s.maxY).reduce((a, b) => a > b ? a : b);
-    
-    double width = maxX - minX;
-    double height = maxY - minY;
-    if (width == 0) width = 1;
-    if (height == 0) height = 1;
-    
-    double centerX = minX + (width / 2);
-    double centerY = minY + (height / 2);
-    double aspectRatio = width / height;
+    final double minX = group.map((s) => s.minX).reduce((a, b) => a < b ? a : b);
+    final double maxX = group.map((s) => s.maxX).reduce((a, b) => a > b ? a : b);
+    final double minY = group.map((s) => s.minY).reduce((a, b) => a < b ? a : b);
+    final double maxY = group.map((s) => s.maxY).reduce((a, b) => a > b ? a : b);
 
-    final int strokeCount = group.length;
+    final double width = (maxX - minX) == 0 ? 1 : (maxX - minX);
+    final double height = (maxY - minY) == 0 ? 1 : (maxY - minY);
+    final double centerX = minX + (width / 2);
+    final double centerY = minY + (height / 2);
+    final double aspectRatio = width / height;
 
-    // A. Two-Stroke symbols (+, x, 5, 7)
-    if (strokeCount == 2) {
+    // 3-stroke division symbol '÷' (horizontal bar + two dots)
+    if (group.length == 3) {
+      final sorted = [...group]..sort((a, b) => b.width.compareTo(a.width));
+      final bar = sorted.first;
+      final d1 = sorted[1];
+      final d2 = sorted[2];
+      if (bar.width > bar.height * 2 &&
+          d1.width < bar.width * 0.4 &&
+          d2.width < bar.width * 0.4) {
+        return "÷";
+      }
+    }
+
+    // 2-stroke symbols (+, ×, 5, 7)
+    if (group.length == 2) {
       final s1 = group[0];
       final s2 = group[1];
-      
-      // If the bounding boxes overlap significantly, check for crossing intersection (Plus or Times)
-      bool overlapX = s1.minX <= s2.maxX && s1.maxX >= s2.minX;
-      bool overlapY = s1.minY <= s2.maxY && s1.maxY >= s2.minY;
+      final bool overlapX = s1.minX <= s2.maxX && s1.maxX >= s2.minX;
+      final bool overlapY = s1.minY <= s2.maxY && s1.maxY >= s2.minY;
       if (overlapX && overlapY) {
-        // Classify as '+' if one is mostly vertical and one is mostly horizontal
-        bool s1Vertical = s1.height > s1.width * 1.5;
-        bool s2Vertical = s2.height > s2.width * 1.5;
-        if ((s1Vertical && !s2Vertical) || (!s1Vertical && s2Vertical)) {
+        final bool s1Vertical = s1.height > s1.width * 1.45;
+        final bool s2Vertical = s2.height > s2.width * 1.45;
+        if (s1Vertical != s2Vertical) {
           return "+";
         }
-        return "×"; // Multiplication
+        return "×";
       }
-      return "5"; // Curved body + top bar defaults to 5
+      return "5";
     }
 
-    // B. Single-Stroke symbols (0, 1, 2, 3, 4, 7, 8, 9, -)
     final s = group[0];
-    
-    // 1. Horizontal line: minus operator '-'
-    if (aspectRatio > 1.8 && height < 20) {
-      return "-";
-    }
 
-    // 2. Vertical line: digit '1'
-    if (aspectRatio < 0.35) {
-      return "1";
-    }
+    if (aspectRatio > 1.75 && height < 28) return "-";
+    if (aspectRatio < 0.35) return "1";
 
-    // 3. Closed/nearly closed loop check: digits '0' or '8'
     final Offset start = s.points.first;
     final Offset end = s.points.last;
-    double startEndDist = (start - end).distance;
-    bool isLoop = startEndDist < height * 0.45;
+    final double startEndDist = (start - end).distance;
+    final bool isLoop = startEndDist < height * 0.45;
 
     if (isLoop) {
       if (aspectRatio > 0.6 && aspectRatio < 1.4) {
-        // If it crosses in the middle, it's an 8, otherwise 0
         if (s.points.length > 20) {
-          // Look for self-intersection or cross centroids
-          double midPointsAverageY = s.points[s.points.length ~/ 2].dy;
-          if ((midPointsAverageY - centerY).abs() < height * 0.15) {
-            return "8";
-          }
+          final double midY = s.points[s.points.length ~/ 2].dy;
+          if ((midY - centerY).abs() < height * 0.15) return "8";
         }
         return "0";
       }
       return "8";
     }
 
-    // 4. Curved paths diagnostics (2, 3, 5, 7, 9)
     if (aspectRatio > 0.7) {
-      // Curve hooks
       if (start.dy < centerY && end.dy > centerY) {
-        if (end.dx < centerX) {
-          return "2";
-        }
-        return "3";
+        return end.dx < centerX ? "2" : "3";
       }
       return "7";
     }
 
-    // Default heuristics based on height profiles
     if (height > width * 1.2) {
-      if (start.dy > centerY) {
-        return "9";
-      }
-      return "5";
+      return start.dy > centerY ? "9" : "5";
     }
 
     return "5";
@@ -234,191 +291,326 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<CalcProvider>(context);
-    final mode = provider.themeMode;
-    final accent = AppTheme.getAccentColor(mode);
+    final themeName = provider.activeTheme;
+    final accent = AppTheme.getAccentColor(themeName);
+    final secondary = AppTheme.getSecondaryAccent(themeName);
+    final danger = AppTheme.getDangerColor(themeName);
+    final disabledFg = AppTheme.getSubtleTextColor(themeName, alpha: 0.38);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
       child: Column(
         children: [
-          // 1. Top Controls Bar
+          // 1. Controls Toolbar
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Expanded(
-                child: Text(
-                  "Draw characters below",
-                  style: AppTextStyles.bodyStyle(
-                    mode,
-                    fontSize: 12,
-                    customColor: AppTheme.getTextColor(mode).withOpacity(0.6),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "Sketch digits & operators (+ − × ÷)",
+                      style: AppTextStyles.bodyStyle(
+                        themeName,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.72),
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (_lastDecoded != null)
+                      Text(
+                        "Last: $_lastDecoded",
+                        style: AppTextStyles.monoStyle(
+                          themeName,
+                          fontSize: 11.5,
+                          customColor: accent,
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              Row(
-                children: [
-                  IconButton(
-                    icon: Icon(Icons.undo_rounded, color: accent, size: 20),
-                    onPressed: _undoStroke,
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.redo_rounded, color: accent, size: 20),
-                    onPressed: _redoStroke,
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
-                    onPressed: _clearCanvas,
-                  ),
-                ],
+              IconButton(
+                icon: Icon(
+                  Icons.undo_rounded,
+                  color: _strokes.isEmpty ? disabledFg : accent,
+                  size: 20,
+                ),
+                tooltip: "Undo",
+                onPressed: _strokes.isEmpty ? null : _undoStroke,
+              ),
+              IconButton(
+                icon: Icon(
+                  Icons.redo_rounded,
+                  color: _undoneStrokes.isEmpty ? disabledFg : accent,
+                  size: 20,
+                ),
+                tooltip: "Redo",
+                onPressed: _undoneStrokes.isEmpty ? null : _redoStroke,
+              ),
+              IconButton(
+                icon: Icon(
+                  Icons.delete_outline_rounded,
+                  color: _strokes.isEmpty ? disabledFg : danger,
+                  size: 20,
+                ),
+                tooltip: "Clear Canvas",
+                onPressed: _strokes.isEmpty ? null : _clearCanvas,
               ),
             ],
           ),
           const SizedBox(height: 8),
 
-          // 2. Touch Canvas Draw Area
+          // 2. Dot-Grid Drawing Surface
           Expanded(
-            child: Stack(
-              children: [
-                // Paint Canvas Box
-                Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    color: AppTheme.getKeyColor(mode, isOperator: true).withOpacity(0.05),
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.fromBorderSide(AppTheme.getBorderSide(mode)),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: GestureDetector(
-                      onPanStart: (details) {
-                        HapticHelper.triggerSelectionClick();
-                        setState(() {
-                          _strokes.add([details.localPosition]);
-                          _undoneStrokes.clear();
-                        });
-                      },
-                      onPanUpdate: (details) {
-                        if (_strokes.isEmpty) return;
-                        setState(() {
-                          _strokes.last.add(details.localPosition);
-                        });
-                      },
-                      child: CustomPaint(
-                        painter: _CanvasPainter(strokes: _strokes, strokeColor: accent),
-                        size: Size.infinite,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return Stack(
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      height: double.infinity,
+                      decoration: BoxDecoration(
+                        color: AppTheme.getSurfaceColor(themeName, alpha: 0.86),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.fromBorderSide(
+                          AppTheme.getBorderSide(themeName, active: _isScanning),
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(24),
+                        child: GestureDetector(
+                          onPanStart: _isScanning
+                              ? null
+                              : (details) {
+                                  HapticHelper.triggerSelectionClick();
+                                  setState(() {
+                                    _strokes.add([details.localPosition]);
+                                    _undoneStrokes.clear();
+                                  });
+                                },
+                          onPanUpdate: _isScanning
+                              ? null
+                              : (details) {
+                                  if (_strokes.isEmpty) return;
+                                  setState(() {
+                                    _strokes.last.add(details.localPosition);
+                                  });
+                                },
+                          child: CustomPaint(
+                            painter: _CanvasPainter(
+                              strokes: _strokes,
+                              strokeColor: accent,
+                              dotColor: AppTheme.getTextColor(themeName)
+                                  .withValues(alpha: 0.08),
+                            ),
+                            size: Size.infinite,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
 
-                // Futuristic laser scanning overlay
-                if (_isScanning)
-                  Container(
-                    width: double.infinity,
-                    height: double.infinity,
-                    decoration: BoxDecoration(
-                      color: accent.withOpacity(0.05),
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: Center(
-                      child: Text(
-                        "SCANNING STROKES...",
-                        style: AppTextStyles.displayStyle(mode, fontSize: 16, glow: true),
+                    if (_strokes.isEmpty && !_isScanning)
+                      IgnorePointer(
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.draw_rounded,
+                                size: 42,
+                                color: AppTheme.getSubtleTextColor(themeName, alpha: 0.22),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                "Draw your equation here",
+                                style: AppTextStyles.bodyStyle(
+                                  themeName,
+                                  fontSize: 13.5,
+                                  customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.35),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
 
-                if (_isScanning)
-                  Container(
-                    width: double.infinity,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [Colors.transparent, accent, Colors.transparent],
+                    // Accurate full-height scanning laser overlay
+                    if (_isScanning) ...[
+                      Container(
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: AppTheme.getElevatedSurfaceColor(themeName)
+                                  .withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: accent.withValues(alpha: 0.4)),
+                            ),
+                            child: Text(
+                              "ANALYZING STROKES...",
+                              style: AppTextStyles.labelStyle(
+                                themeName,
+                                fontSize: 11,
+                                customColor: accent,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                      boxShadow: [
-                        BoxShadow(color: accent.withOpacity(0.8), blurRadius: 8, spreadRadius: 2),
-                      ],
-                    ),
-                  )
-                      .animate(onPlay: (controller) => controller.repeat())
-                      .slideY(begin: 0.1, end: 70, duration: 2.seconds),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          // 3. Futuristic Action Solve Bar
-          SizedBox(
-            width: double.infinity,
-            height: 52,
-            child: ElevatedButton.icon(
-              onPressed: _strokes.isEmpty || _isScanning ? null : () => _scanAndSolve(provider),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: accent,
-                disabledBackgroundColor: accent.withOpacity(0.2),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                elevation: 4,
-                shadowColor: accent.withOpacity(0.3),
-              ),
-              icon: Icon(
-                Icons.analytics_rounded,
-                color: _strokes.isEmpty ? Colors.white38 : Colors.black,
-              ),
-              label: Text(
-                "SCAN & SOLVE",
-                style: AppTextStyles.bodyStyle(
-                  mode,
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                  customColor: _strokes.isEmpty ? Colors.white38 : Colors.black,
-                ),
-              ),
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: 1),
+                        duration: const Duration(milliseconds: 1100),
+                        builder: (context, t, child) {
+                          return Positioned(
+                            top: t * (constraints.maxHeight - 4),
+                            left: 12,
+                            right: 12,
+                            child: child!,
+                          );
+                        },
+                        child: Container(
+                          height: 3,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(2),
+                            gradient: LinearGradient(
+                              colors: [Colors.transparent, accent, secondary, Colors.transparent],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: accent.withValues(alpha: 0.7),
+                                blurRadius: 10,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              },
             ),
           ),
           const SizedBox(height: 16),
+
+          // 3. Action Buttons Row
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 52,
+                  child: ElevatedButton.icon(
+                    onPressed: _strokes.isEmpty || _isScanning
+                        ? null
+                        : () => _scanAndSolve(provider),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: AppTheme.getOnAccentColor(accent),
+                      disabledBackgroundColor: accent.withValues(alpha: 0.16),
+                      disabledForegroundColor: disabledFg,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      elevation: _strokes.isEmpty ? 0 : 4,
+                      shadowColor: accent.withValues(alpha: 0.35),
+                    ),
+                    icon: const Icon(Icons.analytics_rounded, size: 20),
+                    label: Text(
+                      _isScanning ? "SCANNING..." : "SCAN & SOLVE",
+                      style: AppTextStyles.labelStyle(
+                        themeName,
+                        fontSize: 12.5,
+                        customColor: _strokes.isEmpty || _isScanning
+                            ? disabledFg
+                            : AppTheme.getOnAccentColor(accent),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (widget.openKeypadOnSolve && _lastDecoded != null) ...[
+                const SizedBox(width: 10),
+                SizedBox(
+                  height: 52,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      provider.setTab(0);
+                      Navigator.of(context).pop();
+                    },
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: accent.withValues(alpha: 0.45)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    icon: Icon(Icons.keyboard_rounded, color: accent, size: 18),
+                    label: Text(
+                      "KEYPAD",
+                      style: AppTextStyles.labelStyle(themeName, fontSize: 11, customColor: accent),
+                    ),
+                  ),
+                ).animate().fadeIn(duration: 200.ms),
+              ],
+            ],
+          ),
         ],
       ),
     );
   }
 }
 
-/// Custom Canvas Painter rendering finger strokes in glowing neon paths.
 class _CanvasPainter extends CustomPainter {
   final List<List<Offset>> strokes;
   final Color strokeColor;
+  final Color dotColor;
 
-  _CanvasPainter({required this.strokes, required this.strokeColor});
+  _CanvasPainter({
+    required this.strokes,
+    required this.strokeColor,
+    required this.dotColor,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Precision dot grid
+    final Paint dotPaint = Paint()..color = dotColor;
+    const double spacing = 26.0;
+    for (double x = spacing; x < size.width; x += spacing) {
+      for (double y = spacing; y < size.height; y += spacing) {
+        canvas.drawCircle(Offset(x, y), 1.3, dotPaint);
+      }
+    }
+
     final Paint paint = Paint()
       ..color = strokeColor
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 5.0
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 4.6
       ..style = PaintingStyle.stroke;
 
-    // Glowing Neon shadow mask
     final Paint glowPaint = Paint()
-      ..color = strokeColor.withOpacity(0.4)
+      ..color = strokeColor.withValues(alpha: 0.30)
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 10.0
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 9.0
       ..style = PaintingStyle.stroke
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
 
     for (final stroke in strokes) {
       if (stroke.isEmpty) continue;
+      if (stroke.length == 1) {
+        canvas.drawCircle(stroke.first, 3.0, Paint()..color = strokeColor);
+        continue;
+      }
       final Path path = Path()..moveTo(stroke.first.dx, stroke.first.dy);
-      
       for (int i = 1; i < stroke.length; i++) {
         path.lineTo(stroke[i].dx, stroke[i].dy);
       }
-
-      // Draw glow, then core stroke
       canvas.drawPath(path, glowPaint);
       canvas.drawPath(path, paint);
     }
@@ -428,7 +620,6 @@ class _CanvasPainter extends CustomPainter {
   bool shouldRepaint(covariant _CanvasPainter oldDelegate) => true;
 }
 
-/// Helper structure for local 100% offline handwriting recognition bounding metrics
 class _StrokeInfo {
   final List<Offset> points;
   final double minX;
@@ -447,5 +638,4 @@ class _StrokeInfo {
   double get width => maxX - minX;
   double get height => maxY - minY;
   double get centerX => minX + (width / 2);
-  double get centerY => minY + (height / 2);
 }

@@ -1,10 +1,11 @@
+// ignore_for_file: avoid_print
 import 'dart:io';
 
 void main() async {
   print("🚀 Starting VoxCalc Screenshot Importer...");
 
-  final String sourceDir = "C:\\Users\\Md Rounaq Ali\\.gemini\\antigravity\\brain\\19952dad-40d6-4491-a51e-3758312b49cf";
-  final String targetDir = "C:\\VoxCalc\\screenshots";
+  const String sourceDir = "C:\\Users\\Md Rounaq Ali\\.gemini\\antigravity\\brain\\19952dad-40d6-4491-a51e-3758312b49cf";
+  const String targetDir = "C:\\VoxCalc\\screenshots";
 
   // Create target directory if it doesn't exist
   final Directory dir = Directory(targetDir);
