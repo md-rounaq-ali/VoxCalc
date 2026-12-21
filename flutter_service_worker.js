@@ -8,7 +8,7 @@ const RESOURCES = {"assets/AssetManifest.bin": "01260ab7dde31d8e94edc77f5b44c226
 "assets/AssetManifest.json": "cf98754efd62d81f82c12f1b96c9d096",
 "assets/assets/icon/app_icon.png": "ca8ec3d8cda710733d1dce24bc952eb7",
 "assets/FontManifest.json": "7b2a36307916a9721811788013e65289",
-"assets/fonts/MaterialIcons-Regular.otf": "9d95df98627bab37bfb3f7e0b3343515",
+"assets/fonts/MaterialIcons-Regular.otf": "16b63bfe59c273d0475f47a2b04339c0",
 "assets/NOTICES": "c548a7004614d57042910f4446e46f56",
 "assets/shaders/ink_sparkle.frag": "ecc85a2e95f5e9f53123dcaf8cb9b6ce",
 "canvaskit/canvaskit.js": "140ccb7d34d0a55065fbd422b843add6",
@@ -25,16 +25,16 @@ const RESOURCES = {"assets/AssetManifest.bin": "01260ab7dde31d8e94edc77f5b44c226
 "canvaskit/skwasm_heavy.wasm": "8034ad26ba2485dab2fd49bdd786837b",
 "favicon.png": "5dcef449791fa27946b3d35ad8803796",
 "flutter.js": "888483df48293866f9f41d3d9274a779",
-"flutter_bootstrap.js": "3f7edb33606d45f75f41df897a48f2ab",
+"flutter_bootstrap.js": "5aa2b2e84009e092e266aa5bed098d86",
 "icons/Icon-192.png": "ac9a721a12bbc803b44f645561ecb1e1",
 "icons/Icon-512.png": "96e752610906ba2a93c65f8abe1645f1",
 "icons/Icon-maskable-192.png": "c457ef57daa1d16f64b27b786ec2ea3c",
 "icons/Icon-maskable-512.png": "301a7604d45b3e739efc881eb04896ea",
-"index.html": "62f94280788fd331fd025e7693f5221e",
-"/": "62f94280788fd331fd025e7693f5221e",
-"main.dart.js": "573c0a805f9f61f4d2abb34260ce4c4b",
-"manifest.json": "6394d7d28eb68004509082782c380b76",
-"version.json": "7ed4bc8a87f15504eae035ea6556eeb5"};
+"index.html": "22606dc8bc3921cf168efed2a9ec7512",
+"/": "22606dc8bc3921cf168efed2a9ec7512",
+"main.dart.js": "7fdf34411036a34c43215cb73ada3362",
+"manifest.json": "6eaf0c6c3d6cfe7101e0650417882fc2",
+"version.json": "6ebd69d011a6675c8859338ba1d7d2ab"};
 // The application shell files that are downloaded before a service worker can
 // start.
 const CORE = ["main.dart.js",

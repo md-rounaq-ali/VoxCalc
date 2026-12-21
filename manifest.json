@@ -1,11 +1,11 @@
 {
-    "name": "voxcalc",
-    "short_name": "voxcalc",
+    "name": "VoxCalc — Smart Math Suite",
+    "short_name": "VoxCalc",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#090B10",
+    "theme_color": "#38BDF8",
+    "description": "Next-generation voice-driven scientific calculator, 2D grapher, OCR scanner, and equation solver.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
