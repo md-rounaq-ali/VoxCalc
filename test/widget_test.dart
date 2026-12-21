@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:voxcalc/core/utils/math_ocr_normalizer.dart';
 import 'package:voxcalc/core/utils/math_parser.dart';
+import 'package:voxcalc/core/utils/stroke_recognizer.dart';
 
 void main() {
   group('MathParser Tests', () {
@@ -82,6 +84,56 @@ void main() {
     test('Invalid Syntax Handling', () {
       expect(MathParser.evaluate('2 + * 3'), 'Error: Invalid Syntax');
       expect(MathParser.evaluate('sin('), 'Error: Invalid Syntax');
+    });
+  });
+
+  group('Handwriting OCR & StrokeRecognizer Tests', () {
+    test('MathOcrNormalizer cleans handwritten OCR misreads', () {
+      expect(MathOcrNormalizer.normalize('7 + 7', aggressiveDigitFix: true), '7 + 7');
+      expect(MathOcrNormalizer.normalize('7 t 7', aggressiveDigitFix: true), '7 + 7');
+      expect(MathOcrNormalizer.normalize('T + 7', aggressiveDigitFix: true), '7 + 7');
+      expect(MathOcrNormalizer.normalize('12 x 5', aggressiveDigitFix: true), '12 × 5');
+      expect(MathOcrNormalizer.normalize('7+7+7', aggressiveDigitFix: true), '7 + 7 + 7');
+      expect(MathOcrNormalizer.normalize('sin(0)', aggressiveDigitFix: true), 'sin(0)');
+      expect(MathOcrNormalizer.normalize('cost is 5 + 3', aggressiveDigitFix: false), '5 + 3');
+    });
+
+    test('StrokeRecognizer distinguishes crossed 7 + crossed 7', () {
+      List<Offset> makeSeven(double ox, double oy) => [
+            Offset(ox, oy),
+            Offset(ox + 20, oy),
+            Offset(ox + 40, oy),
+            Offset(ox + 34, oy + 20),
+            Offset(ox + 28, oy + 40),
+            Offset(ox + 22, oy + 60),
+            Offset(ox + 16, oy + 80),
+          ];
+      List<Offset> makeSevenBar(double ox, double oy) => [
+            Offset(ox + 8, oy + 42),
+            Offset(ox + 24, oy + 42),
+            Offset(ox + 42, oy + 42),
+          ];
+      List<Offset> makePlusV(double ox, double oy) => [
+            Offset(ox, oy),
+            Offset(ox, oy + 15),
+            Offset(ox, oy + 30),
+          ];
+      List<Offset> makePlusH(double ox, double oy) => [
+            Offset(ox - 15, oy + 15),
+            Offset(ox, oy + 15),
+            Offset(ox + 15, oy + 15),
+          ];
+
+      final strokes = [
+        makeSeven(20, 100),
+        makeSevenBar(20, 100),
+        makePlusV(105, 130),
+        makePlusH(105, 130),
+        makeSeven(150, 100),
+        makeSevenBar(150, 100),
+      ];
+
+      expect(StrokeRecognizer.recognize(strokes), '7+7');
     });
   });
 }

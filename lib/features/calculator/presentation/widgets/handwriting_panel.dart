@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
@@ -5,6 +6,9 @@ import 'package:provider/provider.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/text_styles.dart';
 import '../../../../core/utils/haptic_helper.dart';
+import '../../../../core/utils/math_ocr_normalizer.dart';
+import '../../../../core/utils/stroke_recognizer.dart';
+import '../../data/services/handwriting_ocr.dart';
 import '../providers/calc_provider.dart';
 import 'custom_scaffold.dart';
 
@@ -45,7 +49,8 @@ class HandwritingScreen extends StatelessWidget {
   }
 }
 
-/// Interactive touch-drawing handwriting canvas with offline geometric stroke recognition.
+/// Interactive touch-drawing handwriting canvas powered by offline Google ML Kit OCR
+/// on mobile with an improved geometric stroke recognizer fallback on Web/desktop.
 class HandwritingPanel extends StatefulWidget {
   final bool openKeypadOnSolve;
 
@@ -58,16 +63,29 @@ class HandwritingPanel extends StatefulWidget {
 class _HandwritingPanelState extends State<HandwritingPanel> {
   final List<List<Offset>> _strokes = [];
   final List<List<Offset>> _undoneStrokes = [];
+  final TextEditingController _decodedController = TextEditingController();
 
   bool _isScanning = false;
-  String? _lastDecoded;
+  String? _decodedEquation;
+  String? _solvedResult;
+  String _engineUsed = kIsWeb ? "STROKE" : "ML KIT";
+  bool _hasError = false;
+
+  @override
+  void dispose() {
+    _decodedController.dispose();
+    super.dispose();
+  }
 
   void _clearCanvas() {
     HapticHelper.triggerMediumImpact();
     setState(() {
       _strokes.clear();
       _undoneStrokes.clear();
-      _lastDecoded = null;
+      _decodedEquation = null;
+      _solvedResult = null;
+      _hasError = false;
+      _decodedController.clear();
     });
   }
 
@@ -93,199 +111,57 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
     HapticHelper.triggerMediumImpact();
     setState(() {
       _isScanning = true;
-      _lastDecoded = null;
+      _hasError = false;
     });
 
-    await Future.delayed(const Duration(milliseconds: 1100));
+    // 1. Try offline Google ML Kit OCR first (Android / iOS)
+    String? recognized = await recognizeStrokesWithMlKit(_strokes);
+    String engine = "ML KIT";
+
+    // 2. Fallback to improved geometric stroke recognizer (Web / desktop / empty OCR)
+    if (recognized == null || recognized.trim().isEmpty) {
+      final raw = StrokeRecognizer.recognize(_strokes);
+      recognized = MathOcrNormalizer.normalize(raw, aggressiveDigitFix: false);
+      if (recognized.isEmpty) recognized = raw;
+      engine = "STROKE";
+    }
+
     if (!mounted) return;
 
-    final String decodedEquation = _parseStrokesOffline();
-    provider.inputHandwrittenMath(decodedEquation);
+    final cleaned = recognized.trim();
+    if (cleaned.isEmpty) {
+      setState(() {
+        _isScanning = false;
+        _decodedEquation = null;
+        _solvedResult = "Could not recognize equation. Try writing larger with clear gaps.";
+        _hasError = true;
+        _engineUsed = engine;
+      });
+      return;
+    }
 
-    final themeName = provider.activeTheme;
-    final accent = AppTheme.getAccentColor(themeName);
+    provider.inputHandwrittenMath(cleaned);
 
     setState(() {
       _isScanning = false;
-      _lastDecoded = "$decodedEquation  =  ${provider.result}";
+      _decodedEquation = cleaned;
+      _decodedController.text = cleaned;
+      _solvedResult = provider.result;
+      _hasError = provider.hasError;
+      _engineUsed = engine;
     });
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor: AppTheme.getElevatedSurfaceColor(themeName),
-          duration: const Duration(seconds: 2),
-          content: Row(
-            children: [
-              Icon(Icons.auto_fix_high_rounded, color: accent, size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  "Decoded: $decodedEquation → ${provider.result}",
-                  style: AppTextStyles.bodyStyle(
-                    themeName,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          action: widget.openKeypadOnSolve
-              ? SnackBarAction(
-                  label: "KEYPAD",
-                  textColor: accent,
-                  onPressed: () {
-                    provider.setTab(0);
-                    Navigator.of(context).pop();
-                  },
-                )
-              : null,
-        ),
-      );
   }
 
-  String _parseStrokesOffline() {
-    if (_strokes.isEmpty) return "0";
-
-    final List<_StrokeInfo> strokeInfos = [];
-    for (final stroke in _strokes) {
-      if (stroke.isEmpty) continue;
-
-      double minX = stroke.first.dx;
-      double maxX = stroke.first.dx;
-      double minY = stroke.first.dy;
-      double maxY = stroke.first.dy;
-
-      for (final p in stroke) {
-        if (p.dx < minX) minX = p.dx;
-        if (p.dx > maxX) maxX = p.dx;
-        if (p.dy < minY) minY = p.dy;
-        if (p.dy > maxY) maxY = p.dy;
-      }
-
-      strokeInfos.add(_StrokeInfo(
-        points: stroke,
-        minX: minX,
-        maxX: maxX,
-        minY: minY,
-        maxY: maxY,
-      ));
-    }
-
-    if (strokeInfos.isEmpty) return "0";
-
-    strokeInfos.sort((a, b) => a.centerX.compareTo(b.centerX));
-
-    final List<List<_StrokeInfo>> characterGroups = [];
-    for (final stroke in strokeInfos) {
-      if (characterGroups.isEmpty) {
-        characterGroups.add([stroke]);
-      } else {
-        final lastGroup = characterGroups.last;
-        final double groupMaxX =
-            lastGroup.map((s) => s.maxX).reduce((a, b) => a > b ? a : b);
-        final double groupMinX =
-            lastGroup.map((s) => s.minX).reduce((a, b) => a < b ? a : b);
-        final bool overlapsHorizontally =
-            stroke.minX <= groupMaxX && stroke.maxX >= groupMinX;
-        final double distance = stroke.minX - groupMaxX;
-
-        if (overlapsHorizontally || distance < 26.0) {
-          lastGroup.add(stroke);
-        } else {
-          characterGroups.add([stroke]);
-        }
-      }
-    }
-
-    final StringBuffer decoded = StringBuffer();
-    for (final group in characterGroups) {
-      decoded.write(_classifyCharacterGroup(group));
-    }
-
-    final result = decoded.toString();
-    return result.isEmpty ? "0" : result;
-  }
-
-  String _classifyCharacterGroup(List<_StrokeInfo> group) {
-    if (group.isEmpty) return "";
-
-    final double minX = group.map((s) => s.minX).reduce((a, b) => a < b ? a : b);
-    final double maxX = group.map((s) => s.maxX).reduce((a, b) => a > b ? a : b);
-    final double minY = group.map((s) => s.minY).reduce((a, b) => a < b ? a : b);
-    final double maxY = group.map((s) => s.maxY).reduce((a, b) => a > b ? a : b);
-
-    final double width = (maxX - minX) == 0 ? 1 : (maxX - minX);
-    final double height = (maxY - minY) == 0 ? 1 : (maxY - minY);
-    final double centerX = minX + (width / 2);
-    final double centerY = minY + (height / 2);
-    final double aspectRatio = width / height;
-
-    // 3-stroke division symbol '÷' (horizontal bar + two dots)
-    if (group.length == 3) {
-      final sorted = [...group]..sort((a, b) => b.width.compareTo(a.width));
-      final bar = sorted.first;
-      final d1 = sorted[1];
-      final d2 = sorted[2];
-      if (bar.width > bar.height * 2 &&
-          d1.width < bar.width * 0.4 &&
-          d2.width < bar.width * 0.4) {
-        return "÷";
-      }
-    }
-
-    // 2-stroke symbols (+, ×, 5, 7)
-    if (group.length == 2) {
-      final s1 = group[0];
-      final s2 = group[1];
-      final bool overlapX = s1.minX <= s2.maxX && s1.maxX >= s2.minX;
-      final bool overlapY = s1.minY <= s2.maxY && s1.maxY >= s2.minY;
-      if (overlapX && overlapY) {
-        final bool s1Vertical = s1.height > s1.width * 1.45;
-        final bool s2Vertical = s2.height > s2.width * 1.45;
-        if (s1Vertical != s2Vertical) {
-          return "+";
-        }
-        return "×";
-      }
-      return "5";
-    }
-
-    final s = group[0];
-
-    if (aspectRatio > 1.75 && height < 28) return "-";
-    if (aspectRatio < 0.35) return "1";
-
-    final Offset start = s.points.first;
-    final Offset end = s.points.last;
-    final double startEndDist = (start - end).distance;
-    final bool isLoop = startEndDist < height * 0.45;
-
-    if (isLoop) {
-      if (aspectRatio > 0.6 && aspectRatio < 1.4) {
-        if (s.points.length > 20) {
-          final double midY = s.points[s.points.length ~/ 2].dy;
-          if ((midY - centerY).abs() < height * 0.15) return "8";
-        }
-        return "0";
-      }
-      return "8";
-    }
-
-    if (aspectRatio > 0.7) {
-      if (start.dy < centerY && end.dy > centerY) {
-        return end.dx < centerX ? "2" : "3";
-      }
-      return "7";
-    }
-
-    if (height > width * 1.2) {
-      return start.dy > centerY ? "9" : "5";
-    }
-
-    return "5";
+  void _reEvaluateEdited(CalcProvider provider) {
+    final text = _decodedController.text.trim();
+    if (text.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    provider.inputHandwrittenMath(text);
+    setState(() {
+      _decodedEquation = text;
+      _solvedResult = provider.result;
+      _hasError = provider.hasError;
+    });
   }
 
   @override
@@ -298,7 +174,7 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
     final disabledFg = AppTheme.getSubtleTextColor(themeName, alpha: 0.38);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
       child: Column(
         children: [
           // 1. Controls Toolbar
@@ -309,24 +185,25 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      "Sketch digits & operators (+ − × ÷)",
+                      "Write digits & operators (+ − × ÷)",
                       style: AppTextStyles.bodyStyle(
                         themeName,
                         fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.72),
+                        fontWeight: FontWeight.w600,
+                        customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.78),
                       ),
                       overflow: TextOverflow.ellipsis,
                     ),
-                    if (_lastDecoded != null)
-                      Text(
-                        "Last: $_lastDecoded",
-                        style: AppTextStyles.monoStyle(
-                          themeName,
-                          fontSize: 11.5,
-                          customColor: accent,
-                        ),
+                    Text(
+                      kIsWeb
+                          ? "Leave clear gaps between symbols"
+                          : "Offline Google ML Kit Handwriting OCR",
+                      style: AppTextStyles.bodyStyle(
+                        themeName,
+                        fontSize: 10.5,
+                        customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.48),
                       ),
+                    ),
                   ],
                 ),
               ),
@@ -351,17 +228,21 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
               IconButton(
                 icon: Icon(
                   Icons.delete_outline_rounded,
-                  color: _strokes.isEmpty ? disabledFg : danger,
+                  color: _strokes.isEmpty && _decodedEquation == null
+                      ? disabledFg
+                      : danger,
                   size: 20,
                 ),
                 tooltip: "Clear Canvas",
-                onPressed: _strokes.isEmpty ? null : _clearCanvas,
+                onPressed: _strokes.isEmpty && _decodedEquation == null
+                    ? null
+                    : _clearCanvas,
               ),
             ],
           ),
           const SizedBox(height: 8),
 
-          // 2. Dot-Grid Drawing Surface
+          // 2. Smooth Dot-Grid Drawing Surface
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -371,14 +252,14 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
                       width: double.infinity,
                       height: double.infinity,
                       decoration: BoxDecoration(
-                        color: AppTheme.getSurfaceColor(themeName, alpha: 0.86),
-                        borderRadius: BorderRadius.circular(24),
+                        color: AppTheme.getSurfaceColor(themeName),
+                        borderRadius: BorderRadius.circular(22),
                         border: Border.fromBorderSide(
                           AppTheme.getBorderSide(themeName, active: _isScanning),
                         ),
                       ),
                       child: ClipRRect(
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(22),
                         child: GestureDetector(
                           onPanStart: _isScanning
                               ? null
@@ -409,7 +290,6 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
                         ),
                       ),
                     ),
-
                     if (_strokes.isEmpty && !_isScanning)
                       IgnorePointer(
                         child: Center(
@@ -423,36 +303,33 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                "Draw your equation here",
+                                "Write an equation like  7 + 7",
                                 style: AppTextStyles.bodyStyle(
                                   themeName,
                                   fontSize: 13.5,
-                                  customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.35),
+                                  customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.36),
                                 ),
                               ),
                             ],
                           ),
                         ),
                       ),
-
-                    // Accurate full-height scanning laser overlay
                     if (_isScanning) ...[
                       Container(
                         decoration: BoxDecoration(
-                          color: accent.withValues(alpha: 0.06),
-                          borderRadius: BorderRadius.circular(24),
+                          color: accent.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(22),
                         ),
                         child: Center(
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                             decoration: BoxDecoration(
-                              color: AppTheme.getElevatedSurfaceColor(themeName)
-                                  .withValues(alpha: 0.92),
+                              color: AppTheme.getElevatedSurfaceColor(themeName),
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: accent.withValues(alpha: 0.4)),
+                              border: Border.all(color: accent.withValues(alpha: 0.35)),
                             ),
                             child: Text(
-                              "ANALYZING STROKES...",
+                              "RECOGNIZING...",
                               style: AppTextStyles.labelStyle(
                                 themeName,
                                 fontSize: 11,
@@ -464,7 +341,7 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
                       ),
                       TweenAnimationBuilder<double>(
                         tween: Tween(begin: 0, end: 1),
-                        duration: const Duration(milliseconds: 1100),
+                        duration: const Duration(milliseconds: 900),
                         builder: (context, t, child) {
                           return Positioned(
                             top: t * (constraints.maxHeight - 4),
@@ -480,13 +357,6 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
                             gradient: LinearGradient(
                               colors: [Colors.transparent, accent, secondary, Colors.transparent],
                             ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: accent.withValues(alpha: 0.7),
-                                blurRadius: 10,
-                                spreadRadius: 1,
-                              ),
-                            ],
                           ),
                         ),
                       ),
@@ -496,14 +366,102 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
               },
             ),
           ),
-          const SizedBox(height: 16),
 
-          // 3. Action Buttons Row
+          // 3. Inline Editable Recognized Result Card (never overlaps buttons!)
+          if (_decodedEquation != null || _solvedResult != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+              decoration: BoxDecoration(
+                color: AppTheme.getSurfaceColor(themeName),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: _hasError
+                      ? danger.withValues(alpha: 0.45)
+                      : accent.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              "DECODED",
+                              style: AppTextStyles.labelStyle(
+                                themeName,
+                                fontSize: 9,
+                                customColor: AppTheme.getSubtleTextColor(themeName, alpha: 0.55),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                _engineUsed,
+                                style: AppTextStyles.labelStyle(
+                                  themeName,
+                                  fontSize: 8,
+                                  customColor: accent,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_decodedEquation != null)
+                          TextField(
+                            controller: _decodedController,
+                            onSubmitted: (_) => _reEvaluateEdited(provider),
+                            style: AppTextStyles.monoStyle(
+                              themeName,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(vertical: 4),
+                              border: InputBorder.none,
+                            ),
+                          ),
+                        if (_solvedResult != null)
+                          Text(
+                            _decodedEquation != null ? "= $_solvedResult" : _solvedResult!,
+                            style: AppTextStyles.displayStyle(
+                              themeName,
+                              fontSize: _decodedEquation != null ? 20 : 12.5,
+                              fontWeight: FontWeight.w700,
+                              customColor: _hasError ? danger : accent,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (_decodedEquation != null)
+                    IconButton(
+                      tooltip: "Re-evaluate edited expression",
+                      icon: Icon(Icons.check_circle_rounded, color: accent),
+                      onPressed: () => _reEvaluateEdited(provider),
+                    ),
+                ],
+              ),
+            ).animate().fadeIn(duration: 180.ms).slideY(begin: 0.08, end: 0),
+          ],
+
+          const SizedBox(height: 12),
+
+          // 4. Action Buttons Row
           Row(
             children: [
               Expanded(
                 child: SizedBox(
-                  height: 52,
+                  height: 50,
                   child: ElevatedButton.icon(
                     onPressed: _strokes.isEmpty || _isScanning
                         ? null
@@ -516,15 +474,14 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
                       ),
-                      elevation: _strokes.isEmpty ? 0 : 4,
-                      shadowColor: accent.withValues(alpha: 0.35),
+                      elevation: 0,
                     ),
-                    icon: const Icon(Icons.analytics_rounded, size: 20),
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 19),
                     label: Text(
                       _isScanning ? "SCANNING..." : "SCAN & SOLVE",
                       style: AppTextStyles.labelStyle(
                         themeName,
-                        fontSize: 12.5,
+                        fontSize: 12,
                         customColor: _strokes.isEmpty || _isScanning
                             ? disabledFg
                             : AppTheme.getOnAccentColor(accent),
@@ -533,10 +490,10 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
                   ),
                 ),
               ),
-              if (widget.openKeypadOnSolve && _lastDecoded != null) ...[
+              if (widget.openKeypadOnSolve && _decodedEquation != null) ...[
                 const SizedBox(width: 10),
                 SizedBox(
-                  height: 52,
+                  height: 50,
                   child: OutlinedButton.icon(
                     onPressed: () {
                       provider.setTab(0);
@@ -554,7 +511,7 @@ class _HandwritingPanelState extends State<HandwritingPanel> {
                       style: AppTextStyles.labelStyle(themeName, fontSize: 11, customColor: accent),
                     ),
                   ),
-                ).animate().fadeIn(duration: 200.ms),
+                ),
               ],
             ],
           ),
@@ -577,12 +534,11 @@ class _CanvasPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Precision dot grid
     final Paint dotPaint = Paint()..color = dotColor;
     const double spacing = 26.0;
     for (double x = spacing; x < size.width; x += spacing) {
       for (double y = spacing; y < size.height; y += spacing) {
-        canvas.drawCircle(Offset(x, y), 1.3, dotPaint);
+        canvas.drawCircle(Offset(x, y), 1.25, dotPaint);
       }
     }
 
@@ -591,26 +547,35 @@ class _CanvasPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..strokeWidth = 4.6
-      ..style = PaintingStyle.stroke;
+      ..style = PaintingStyle.stroke
+      ..isAntiAlias = true;
 
     final Paint glowPaint = Paint()
-      ..color = strokeColor.withValues(alpha: 0.30)
+      ..color = strokeColor.withValues(alpha: 0.22)
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = 9.0
+      ..strokeWidth = 8.5
       ..style = PaintingStyle.stroke
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0);
 
     for (final stroke in strokes) {
       if (stroke.isEmpty) continue;
       if (stroke.length == 1) {
-        canvas.drawCircle(stroke.first, 3.0, Paint()..color = strokeColor);
+        canvas.drawCircle(stroke.first, 2.8, Paint()..color = strokeColor);
         continue;
       }
+
+      // Smooth quadratic Bézier curve through midpoints
       final Path path = Path()..moveTo(stroke.first.dx, stroke.first.dy);
-      for (int i = 1; i < stroke.length; i++) {
-        path.lineTo(stroke[i].dx, stroke[i].dy);
+      for (int i = 1; i < stroke.length - 1; i++) {
+        final mid = Offset(
+          (stroke[i].dx + stroke[i + 1].dx) / 2,
+          (stroke[i].dy + stroke[i + 1].dy) / 2,
+        );
+        path.quadraticBezierTo(stroke[i].dx, stroke[i].dy, mid.dx, mid.dy);
       }
+      path.lineTo(stroke.last.dx, stroke.last.dy);
+
       canvas.drawPath(path, glowPaint);
       canvas.drawPath(path, paint);
     }
@@ -618,24 +583,4 @@ class _CanvasPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CanvasPainter oldDelegate) => true;
-}
-
-class _StrokeInfo {
-  final List<Offset> points;
-  final double minX;
-  final double maxX;
-  final double minY;
-  final double maxY;
-
-  _StrokeInfo({
-    required this.points,
-    required this.minX,
-    required this.maxX,
-    required this.minY,
-    required this.maxY,
-  });
-
-  double get width => maxX - minX;
-  double get height => maxY - minY;
-  double get centerX => minX + (width / 2);
 }

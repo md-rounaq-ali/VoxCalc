@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/text_styles.dart';
 import '../../../../core/utils/haptic_helper.dart';
+import '../../../../core/utils/math_ocr_normalizer.dart';
 import '../../../calculator/presentation/providers/calc_provider.dart';
 import '../../../calculator/presentation/widgets/custom_scaffold.dart';
 
@@ -81,32 +82,7 @@ class _CameraLensScreenState extends State<CameraLensScreen> {
 
   /// Extracts a clean math expression from raw OCR text without corrupting function names.
   String _extractMathExpression(String rawText) {
-    String normalized = rawText
-        .replaceAll('×', '*')
-        .replaceAll('÷', '/')
-        .replaceAll('−', '-')
-        .replaceAll('–', '-')
-        .replaceAll('π', 'pi')
-        .replaceAll('[', '(')
-        .replaceAll(']', ')')
-        .replaceAll('{', '(')
-        .replaceAll('}', ')')
-        .replaceAll('=', '')
-        .trim();
-
-    // Replace letter 'x'/'X' with '*' only when used as a multiplication operator between numbers/parens
-    normalized = normalized.replaceAllMapped(
-      RegExp(r'(?<=[\d)\s])[xX](?=[\d(\s])'),
-      (_) => '*',
-    );
-
-    // Tokenize using proper alternation (NOT a character class!)
-    final tokenRegex = RegExp(
-      r'(?:sin|cos|tan|log|ln|sqrt|pi|mod|[0-9+\-*/().^%!e]+)',
-      caseSensitive: false,
-    );
-    final tokens = tokenRegex.allMatches(normalized).map((m) => m.group(0)!).toList();
-    return tokens.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    return MathOcrNormalizer.normalize(rawText, aggressiveDigitFix: false);
   }
 
   Future<void> _captureAndSolve(CalcProvider provider) async {
